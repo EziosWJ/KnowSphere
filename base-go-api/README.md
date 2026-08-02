@@ -1,6 +1,6 @@
-# base-go-api 本地开发与调试
+# 知域 KnowSphere 平台后台（base-go-api）本地开发与调试
 
-`base-go-api` 是基于 Go、Gin、GORM 和 PostgreSQL 的 REST API。数据库结构与内置数据由独立的 Goose migration 管理；API 启动时不会执行 migration 或 GORM `AutoMigrate()`。
+`base-go-api` 是知域 KnowSphere 的 Go 平台后台（REST API），基于 Go、Gin、GORM 和 PostgreSQL，承载认证、RBAC、部门、用户、字典、系统配置、文件与日志等平台能力。数据库结构与内置数据由独立的 Goose migration 管理；API 启动时不会执行 migration 或 GORM `AutoMigrate()`。
 
 ## 前置条件
 

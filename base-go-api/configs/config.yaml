@@ -1,5 +1,5 @@
 service:
-  name: base-go-api
+  name: knowsphere-api
 
 http:
   address: ":8099"
@@ -38,8 +38,8 @@ database:
   conn_max_idle_time: 5m
 
 jwt:
-  issuer: base-go-api
-  audience: react-admin
+  issuer: knowsphere-api
+  audience: knowsphere-web
   ttl: 2h
 
 log:

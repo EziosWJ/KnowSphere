@@ -6,12 +6,14 @@
 
 ## 项目概览
 
-- **项目代号**: base-project-java 仓库
+- **产品名称**: 知域 KnowSphere（标准标识 `knowsphere`）
+- **产品定位**: 通用可定制的行业知识问答与智能应用平台，面向政务及行业窗口场景。**本项目是正式目标产品，不是通用脚手架或模板项目。**
 - **仓库类型**: monorepo
 - **交流 / 输出语言**: 中文
-- **项目定位**: React 管理后台 + Go REST API 后端（monorepo 单仓库），Java 参考后端已删除，接口统一在 `base-go-api/` 开发。
-- **当前后端事实**: `base-go-api/` 是可运行的 Go 后端（Gin、配置、PostgreSQL 连接池、Goose、统一响应、CORS、可观测性与 Swagger），已迁移认证、角色、菜单、部门、用户、字典、系统配置、本地文件管理和日志管理接口。文件内容存于配置的本地根目录（开发 Compose 使用持久化 Volume），数据库仅保存元数据和相对路径；删除保持元数据软删，不删除物理内容。所有管理模块的成功写操作写入操作审计日志；登录日志与操作日志的查询、详情与清空接口已迁移，清空受 `system.log-clear-enabled` 配置门控，操作日志查询通过 LEFT JOIN sys_user 回填 operator_name。全部已迁移接口均有 HTTP 契约测试与 PostgreSQL 集成测试覆盖，Swagger 随实现同步生成。Java 参考后端 `base-api/` 已删除（可从 git 历史恢复）。
-- **脚手架占位内容**: 脚手架里已出现大量"占位"示例（如 HelloWorld、UserTable、示例组件等），这些**不是真正的业务概念**，只是脚手架产物。真正的业务领域术语应来自后续的业务对话，而不是反向推导脚手架示例。
+- **产品架构**: React → Go Platform Backend → Python RAG Engine → PostgreSQL + pgvector → Embedding / Reranker / LLM。行业差异通过配置和知识数据表达，核心代码不绑定任何单一业务行业。
+- **当前仓库职责**: React 管理与使用界面（`react-admin/`）+ Go 平台后台 REST API（`base-go-api/`）。Python RAG Engine 将作为独立服务接入，负责文档解析、切片、Embedding、向量检索、Rerank、Prompt 构建、LLM 调用和引用生成。
+- **当前后端事实**: `base-go-api/` 是可运行的 Go 后端（Gin、配置、PostgreSQL 连接池、Goose、统一响应、CORS、可观测性与 Swagger），已迁移认证、角色、菜单、部门、用户、字典、系统配置、本地文件管理和日志管理接口。文件内容存于配置的本地根目录（开发 Compose 使用持久化 Volume），数据库仅保存元数据和相对路径；删除保持元数据软删，不删除物理内容。所有管理模块的成功写操作写入操作审计日志；登录日志与操作日志的查询、详情与清空接口已迁移，清空受 `system.log-clear-enabled` 配置门控，操作日志查询通过 LEFT JOIN sys_user 回填 operator_name。全部已迁移接口均有 HTTP 契约测试与 PostgreSQL 集成测试覆盖，Swagger 随实现同步生成。
+- **脚手架占位内容**: 脚手架的"占位"示例（如 HelloWorld、UserTable、示例组件等）**不是真正的业务概念**，只是脚手架产物。真正的业务领域术语应来自后续的业务对话，而不是反向推导脚手架示例。
 
 ## 目录结构
 
@@ -119,6 +121,16 @@ base-go-api/
 | 术语 | 同义词 / 禁用词 | 定义 |
 | --- | --- | --- |
 | 操作审计日志 | 操作日志（查询功能名称）、技术日志 | 对管理模块一次成功写操作的业务记录，标识执行者、请求及被操作资源。 |
+
+## 产品领域约定（目标架构）
+
+以下约定面向后续产品能力建设，当前代码尚未全部实现，标注为"目标"而非现状：
+
+- **应用（App）与知识库（Knowledge Base）是不同领域对象**：应用是面向终端用户的问答入口与配置载体；知识库是可复用的知识数据集合。
+- **一个应用可以关联多个知识库**；**一个知识库可以被多个应用复用**。
+- **行业差异通过配置和知识数据表达，禁止写死行业判断**：核心代码不得出现 `if industry == "veteran"` 一类判断，退役军人、房地产、税务、社保等场景差异由知识库、Prompt、检索策略与业务规则配置承载。
+- **Python RAG Engine 是独立服务**（规划为 `knowsphere-rag`），负责文档解析、切片、Embedding、向量检索、Rerank、Prompt 构建、LLM 调用与引用生成；Go 平台后台通过内部 API 对接，不在 Go 仓库内实现 RAG。
+- **服务标识约定**：前端 `knowsphere-web`，Go 后台 `knowsphere-api`，Python RAG 服务 `knowsphere-rag`。
 
 ## 边界与职责约定（已确认）
 

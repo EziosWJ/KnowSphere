@@ -4150,8 +4150,8 @@ var SwaggerInfo = &swag.Spec{
 	Host:             "",
 	BasePath:         "/",
 	Schemes:          []string{},
-	Title:            "Base Go API",
-	Description:      "Go backend migration platform API.",
+	Title:            "KnowSphere Platform API",
+	Description:      "知域 KnowSphere 平台后台 API，提供认证、RBAC、部门、用户、字典、系统配置、文件与日志等平台能力。",
 	InfoInstanceName: "swagger",
 	SwaggerTemplate:  docTemplate,
 }

@@ -71,10 +71,10 @@ export function LoginPage() {
             <LockKeyhole className="h-6 w-6" aria-hidden />
           </div>
           <h1 className="mt-4 text-2xl font-semibold leading-8">
-            React Admin
+            知域 KnowSphere
           </h1>
           <p className="mt-1 text-sm text-text-tertiary">
-            后台管理系统基础模板
+            通用可定制的行业知识问答与智能应用平台
           </p>
         </div>
 

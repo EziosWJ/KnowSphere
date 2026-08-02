@@ -139,7 +139,7 @@ export const mockSystemConfigs: SystemConfigRecord[] = [
     id: 1,
     name: "系统名称",
     key: "system.name",
-    value: "React Admin",
+    value: "知域 KnowSphere",
     type: "string",
     status: "enabled",
     updatedAt: "2026-05-01 11:32",

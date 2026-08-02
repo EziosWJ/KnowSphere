@@ -192,9 +192,9 @@ export function AppSidebar({ collapsed }: AppSidebarProps) {
         {!collapsed && (
           <div className="min-w-0">
             <div className="truncate text-base font-semibold text-text-primary">
-              React Admin
+              知域 KnowSphere
             </div>
-            <div className="truncate text-xs text-text-tertiary">基础模板</div>
+            <div className="truncate text-xs text-text-tertiary">智能应用平台</div>
           </div>
         )}
       </div>

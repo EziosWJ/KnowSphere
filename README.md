@@ -1,17 +1,78 @@
-# base-project-golang
+# 知域 KnowSphere
 
-React 管理后台 + Go REST API 的 monorepo。
+> 知域（KnowSphere）——通用可定制的行业知识问答与智能应用平台。
+
+知域是一套面向政务及行业窗口场景的通用知识问答与智能应用平台。系统通过**应用、知识库、Prompt、RAG 策略、模型配置和回答模板**等可配置能力，为退役军人、房地产、税务、社保等不同业务场景提供可追溯、可调试、可扩展的智能问答服务。
+
+本项目**不是通用脚手架或模板项目**，而是知域 KnowSphere 正式产品的代码基础。行业差异通过配置和知识数据表达，核心代码不绑定任何单一业务行业。
+
+## 产品定位
+
+- **通用**：不绑定退役军人、房地产、税务或社保等单一行业，通过配置知识库、Prompt、检索策略、回答模板和业务规则，适配各类政务与行业窗口场景。
+- **可定制**：应用、知识库、Prompt、RAG 策略、模型配置等均可在平台内配置。
+- **可扩展**：业务模块、行业知识库与检索策略可持续叠加，RAG 能力通过独立服务演进。
+
+## 总体架构
+
+```text
+React
+  ↓
+Go Platform Backend
+  ↓
+Python RAG Engine
+  ↓
+Haystack
+  ↓
+PostgreSQL + pgvector
+  ↓
+Embedding / Reranker / LLM
+```
+
+## 当前仓库职责
+
+当前仓库承载知域的 **React 前端** 和 **Go 平台后台**：
+
+- `react-admin/`：React 管理与使用界面（SPA）
+- `base-go-api/`：Go 平台后台 REST API
+
+**Python RAG Engine 将作为独立服务接入**，负责文档解析、切片、Embedding、向量检索、Rerank、Prompt 构建、LLM 调用和引用生成。本仓库当前不包含 Python 代码，RAG 能力通过独立服务（`knowsphere-rag`）对外提供，本仓库中的 Go 后台通过内部 API 对接。
+
+## 能力状态
+
+### 已有基础能力（当前仓库）
+
+- 认证与会话（JWT）
+- RBAC：用户、角色、菜单、部门
+- 字典、系统配置
+- 文件管理（本地存储）
+- 审计日志与登录日志
+- 统一响应、错误码、分页、Swagger 文档
+- Prometheus 指标、健康检查
+
+### 正在建设能力
+
+- 工作空间 / 租户模型
+- 智能应用管理
+- 知识库与文档生命周期管理
+- Prompt 配置、RAG 策略、模型配置
+- 会话与消息、检索调试、用户反馈
+
+### 规划能力
+
+- Python RAG Engine 接入（`knowsphere-rag`）
+- PostgreSQL + pgvector 向量检索
+- Embedding / Reranker / LLM 模型服务
 
 ## 目录结构
 
 ```
-├── react-admin/   # 前端管理后台（React SPA）
-├── base-go-api/   # 后端 REST API（Go）
+├── react-admin/   # 前端（React 管理与使用界面）
+├── base-go-api/   # 后端（Go 平台后台 REST API）
 ├── docs/
 │   ├── adr/       # 架构决策记录
 │   └── agents/    # Agent skills 仓库级配置
 ├── CONTEXT.md     # 领域术语与架构上下文
-└── task/          # 任务上下文
+└── CLAUDE.md      # Agent 开发约定
 ```
 
 ## 技术栈
@@ -67,3 +128,4 @@ npm run dev   # 默认 http://localhost:5173
 - 后端启动与调试细节：[base-go-api/README.md](base-go-api/README.md)
 - 领域术语与架构约定：[CONTEXT.md](CONTEXT.md)
 - 架构决策：[docs/adr/](docs/adr/)
+- 品牌与底层标识迁移计划：[docs/rename-plan.md](docs/rename-plan.md)

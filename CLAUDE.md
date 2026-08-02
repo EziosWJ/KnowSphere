@@ -2,6 +2,16 @@
 
 请使用中文交流和思考！
 
+## 项目
+
+**知域 KnowSphere** —— 通用可定制的行业知识问答与智能应用平台（标准标识 `knowsphere`）。
+
+本项目是正式目标产品，**不是通用脚手架或模板项目**。产品通过应用、知识库、Prompt、RAG 策略、模型配置和回答模板等可配置能力，面向政务及行业窗口场景。行业差异通过配置和知识数据表达，核心代码禁止写死行业判断（如 `if industry == "veteran"`）。
+
+产品总体架构：React → Go Platform Backend → Python RAG Engine → PostgreSQL + pgvector → Embedding / Reranker / LLM。
+
+当前仓库承载 React 前端与 Go 平台后台；Python RAG Engine（规划为 `knowsphere-rag`）将作为独立服务接入，本仓库不包含 Python 代码。
+
 ## 项目结构
 
 ```

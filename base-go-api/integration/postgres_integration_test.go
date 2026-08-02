@@ -809,8 +809,8 @@ func mustTokenManager(t *testing.T) *auth.TokenManager {
 	t.Helper()
 	manager, err := auth.NewTokenManager(auth.TokenConfig{
 		SigningKey: "integration-test-signing-key",
-		Issuer:     "base-go-api",
-		Audience:   "react-admin",
+		Issuer:     "knowsphere-api",
+		Audience:   "knowsphere-web",
 		TTL:        2 * time.Hour,
 	})
 	if err != nil {

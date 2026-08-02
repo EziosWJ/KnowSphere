@@ -1,8 +1,9 @@
 {
-  "name": "react-admin-template",
+  "name": "knowsphere-web",
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "description": "知域 KnowSphere 管理与使用界面",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc -b && vite build",

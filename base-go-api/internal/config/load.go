@@ -123,7 +123,7 @@ func splitList(value string) []string {
 func defaultValues() map[string]interface{} {
 	return map[string]interface{}{
 		"env":                         EnvironmentDev,
-		"service.name":                "base-go-api",
+		"service.name":                "knowsphere-api",
 		"http.address":                ":8080",
 		"http.read_timeout":           "15s",
 		"http.write_timeout":          "15s",
@@ -142,8 +142,8 @@ func defaultValues() map[string]interface{} {
 		"database.conn_max_lifetime":  "30m",
 		"database.conn_max_idle_time": "5m",
 		"file.storage_root":           "/var/lib/base-go-api/uploads",
-		"jwt.issuer":                  "base-go-api",
-		"jwt.audience":                "react-admin",
+		"jwt.issuer":                  "knowsphere-api",
+		"jwt.audience":                "knowsphere-web",
 		"jwt.ttl":                     "2h",
 		"log.level":                   "info",
 		"log.format":                  "json",
