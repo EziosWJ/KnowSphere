@@ -8,6 +8,9 @@
 - Docker 与 Docker Compose（运行本地 PostgreSQL、Docker Compose 开发模式及集成测试）
 - 使用 VS Code 调试时，安装官方 Go 扩展
 
+本地数据库使用 PostgreSQL 17 + pgvector。数据库容器、扩展初始化、已有数据卷处理和
+连接参数详见 [项目 pgvector 开发文档](../docs/pgvector-local-development.md)。
+
 ## 配置说明
 
 应用按以下顺序加载配置，后者覆盖前者：
