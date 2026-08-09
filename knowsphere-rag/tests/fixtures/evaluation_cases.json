@@ -1,0 +1,27 @@
+{
+  "version": "v0.1",
+  "cases": [
+    {
+      "industry": "veterans-service",
+      "documents": [
+        {"path": "industries/veterans-service/service-guide.md", "metadata": {"topic": "service"}},
+        {"path": "industries/veterans-service/progress-query.txt", "metadata": {"topic": "progress"}}
+      ],
+      "questions": [
+        {"id": "veterans-materials", "query": "咨询办理需要准备哪些材料", "expected_document": "service-guide.md", "expect_insufficient": false},
+        {"id": "veterans-out-of-scope", "query": "如何办理房产过户", "expected_document": null, "expect_insufficient": true}
+      ]
+    },
+    {
+      "industry": "real-estate-service",
+      "documents": [
+        {"path": "industries/real-estate-service/registration-guide.md", "metadata": {"topic": "registration"}},
+        {"path": "industries/real-estate-service/status-query.txt", "metadata": {"topic": "status"}}
+      ],
+      "questions": [
+        {"id": "estate-registration", "query": "登记申请需要提交什么材料", "expected_document": "registration-guide.md", "expect_insufficient": false},
+        {"id": "estate-out-of-scope", "query": "退役服务办理进度如何查询", "expected_document": null, "expect_insufficient": true}
+      ]
+    }
+  ]
+}

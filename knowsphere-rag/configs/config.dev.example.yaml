@@ -1,0 +1,12 @@
+# 此文件可复制为 config.dev.yaml；不要提交真实密码或 API Key。
+database:
+  password: replace-with-a-local-development-password
+
+security:
+  internal_api_key: replace-with-a-local-rag-api-key
+
+# 仅配置了 health_url 的模型服务会被 /ready 检查。
+# models:
+#   embedding:
+#     health_url: http://host.docker.internal:8001/health
+

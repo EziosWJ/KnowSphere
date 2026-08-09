@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+configs/config.*.yaml
+!configs/config.dev.example.yaml
+!configs/config.yaml
+

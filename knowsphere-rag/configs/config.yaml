@@ -1,0 +1,27 @@
+service:
+  name: knowsphere-rag
+  host: 0.0.0.0
+  port: 8100
+
+database:
+  url: postgresql://127.0.0.1:5432/base_go_api?sslmode=disable
+  username: base_go_api
+  password: null
+  connect_timeout_seconds: 3
+
+security:
+  internal_api_key: null
+
+models:
+  timeout_seconds: 3
+  embedding:
+    health_url: null
+  reranker:
+    health_url: null
+  chat:
+    health_url: null
+
+indexing:
+  storage_dir: /var/lib/knowsphere-rag/documents
+  max_upload_bytes: 20971520
+  worker_poll_seconds: 1
