@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-knowsphere_test}
+      POSTGRES_USER: ${POSTGRES_USER:-base_go_api}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make init-env and set POSTGRES_PASSWORD}
+    ports:
+      - "${HOST_BIND_ADDRESS:-0.0.0.0}:${TEST_POSTGRES_PORT:-15432}:5432"
+    volumes:
+      - knowsphere_test_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+volumes:
+  knowsphere_test_postgres_data:
+    name: knowsphere_test_postgres_data

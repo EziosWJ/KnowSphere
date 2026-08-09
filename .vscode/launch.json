@@ -11,9 +11,8 @@
             "mode": "auto",
             "program": "${workspaceFolder}/base-go-api/cmd/api",
             "cwd": "${workspaceFolder}/base-go-api",
-            "env": {
-                "APP_ENV": "dev"
-            }
+            "envFile": "${workspaceFolder}/deploy/.runtime/native.env",
+            "preLaunchTask": "同步本地运行环境"
         },
         {
             "type": "go",
@@ -27,9 +26,18 @@
                 "--kind",
                 "all"
             ],
-            "env": {
-                "APP_ENV": "dev"
-            }
+            "envFile": "${workspaceFolder}/deploy/.runtime/native.env",
+            "preLaunchTask": "同步本地运行环境"
+        },
+        {
+            "type": "debugpy",
+            "name": "RAG API (dev)",
+            "request": "launch",
+            "module": "knowsphere_rag",
+            "cwd": "${workspaceFolder}/knowsphere-rag",
+            "envFile": "${workspaceFolder}/deploy/.runtime/native.env",
+            "preLaunchTask": "同步本地运行环境",
+            "subProcess": true
         }
     ]
 }

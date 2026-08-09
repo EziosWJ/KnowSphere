@@ -1,0 +1,40 @@
+# 本地开发入口
+
+`deploy/` 是本地跨服务编排的唯一入口。日常断点仍使用原生 Go、Python 和前端进程；Docker Compose 用于开发依赖和集成验收。
+
+## 首次使用
+
+```zsh
+make init-env
+# 编辑 deploy/.env.local，至少替换 POSTGRES_PASSWORD
+make dev-deps
+make sync-env
+```
+
+`make dev-deps` 只启动 PostgreSQL 17 + pgvector，监听 `${HOST_BIND_ADDRESS}:5432`，复用 `base_go_api_postgres_data`。它不执行 migration；请在需要变更 Schema 时显式执行 `make migrate`。
+
+`deploy/.env.local` 是唯一可编辑的本机环境来源，且不会提交。`make sync-env` 把它转换为 `deploy/.runtime/native.env`，供原生运行和 IDE 调试使用；派生文件不可编辑。
+
+## 常用命令
+
+```zsh
+make dev-deps                 # 后台启动并等待 PostgreSQL 健康
+make logs SERVICE=postgres    # 订阅 PostgreSQL 日志
+make dev-down                 # 停止依赖，不删除数据卷
+make migrate                  # 显式执行 Go 与 RAG migration
+make stack                    # 后台启动 Go API :18080 和 RAG API :18100，并等待健康
+make api                      # 原生启动 Go API：http://127.0.0.1:18080
+make rag                      # 原生启动 RAG API：http://127.0.0.1:18100
+make web                      # 原生启动前端：http://127.0.0.1:15173
+make rag-worker               # 仅在真实 Embedding 配置完整时启动 Worker
+make test-db                  # 启动隔离测试库：http://127.0.0.1:15432
+make rag-integration          # 迁移并运行隔离 RAG pgvector 集成测试
+make test-db-reset            # 显式清空并重建隔离测试库
+make verify                   # Compose、Go/RAG 测试的统一验证
+```
+
+`make api`、`make rag` 和 `make web` 均先生成并读取 `deploy/.runtime/native.env`。前端请求固定使用相对路径 `/api`，Vite 会代理到环境文件生成的 Go API 地址。VS Code 的 Go/RAG 启动配置也会在调试前同步同一份环境文件。
+
+`make stack` 的依赖顺序为 `postgres` → 各自 migration → API；容器内数据库地址固定为 `postgres:5432`。Go API 的 `/ready` 与 RAG API 的 `/ready` 均通过后命令才返回。前端和 RAG Worker 不属于默认验收栈：前端保持原生热更新，Worker 需要真实 Embedding 配置。
+
+测试数据库使用 `knowsphere-test` Compose 项目、`knowsphere_test_postgres_data` 卷和 `15432` 端口，绝不读取或重置开发数据库。`make test-db-reset` 是唯一清空该测试卷的命令；`make dev-down` 与 `make test-db-down` 均保留数据卷。
