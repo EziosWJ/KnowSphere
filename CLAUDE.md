@@ -10,7 +10,7 @@
 
 产品总体架构：React → Go Platform Backend → Python RAG Engine → PostgreSQL + pgvector → Embedding / Reranker / LLM。
 
-当前仓库承载 React 前端与 Go 平台后台；Python RAG Engine（规划为 `knowsphere-rag`）将作为独立服务接入，本仓库不包含 Python 代码。
+当前仓库承载 React 前端、Go 平台后台与独立的 Python RAG Engine。Python 服务使用根目录同级的 `knowsphere-rag/`，但保持独立构建、镜像、迁移和部署边界；当前仅完成工程设计，实施须在设计获批后开始。
 
 ## 项目结构
 
@@ -18,6 +18,7 @@
 project/
 ├── react-admin/   # 前端项目（React），直接在此开发
 ├── base-go-api/   # 后端项目（Go），直接在此开发
+├── knowsphere-rag/ # Python RAG 服务，获批后在此开发
 ```
 
 ## 上下文管理规则
@@ -32,11 +33,19 @@ project/
 
 ## 工作模式
 
-- **直接在脚手架项目内开发**，不新建 `src/` 目录
-- push 已禁用，可以放心在 `react-admin/` 和 `base-go-api/` 中改动代码
+- **直接在所属工程内开发**；不得在仓库根目录新建散落的 `src/`，RAG 服务获批后使用 `knowsphere-rag/src/`
+- push 已禁用，可以放心在 `react-admin/`、`base-go-api/` 和获批后的 `knowsphere-rag/` 中改动代码
 - 参考脚手架结构时，按需读取具体文件，不要批量扫描
 
 **Tradeoff:** These guidelines bias toward caution over speed. For trivial tasks, use judgment.
+
+## 本地运行与测试（已确认约束）
+
+- 本地跨服务编排统一由根目录 `deploy/` 与 `Makefile` 管理；不要再新增服务级开发 Compose 入口。
+- `deploy/.env.local` 是唯一可编辑的本机配置且不得提交；容器、原生运行和 IDE 使用其派生环境。原生运行用于断点，Compose 用于集成验收。
+- 开发 PostgreSQL 保持 `5432` 和既有数据卷；测试 PostgreSQL 固定 `15432`、独立项目和数据卷。测试绝不能连接、重置或删除开发库。
+- migration 必须显式执行；日常启动、停止命令不得自动迁移或删除数据卷。数据库重置只能使用明确命名的目标命令。
+- 新增 Web / Go API / RAG API 端口分别为 `15173` / `18080` / `18100`；真实模型 Worker 仅在配置完整时启动，测试 Mock 不得伪装为真实模型。
 
 ## 1. Think Before Coding
 

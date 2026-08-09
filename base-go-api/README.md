@@ -9,7 +9,8 @@
 - 使用 VS Code 调试时，安装官方 Go 扩展
 
 本地数据库使用 PostgreSQL 17 + pgvector。数据库容器、扩展初始化、已有数据卷处理和
-连接参数详见 [项目 pgvector 开发文档](../docs/pgvector-local-development.md)。
+连接参数详见 [项目 pgvector 开发文档](../docs/pgvector-local-development.md)。跨服务 Compose
+只由根目录 `deploy/` 管理，不能再使用本目录的 Compose 文件。
 
 ## 配置说明
 
@@ -22,99 +23,52 @@
 → APP_ 环境变量
 ```
 
-`APP_ENV` 只能通过进程环境变量指定，支持 `dev`、`test`、`prod`，未设置时默认为 `dev`。因此本地开发读取 `configs/config.yaml` 和 `configs/config.dev.yaml`。
+`APP_ENV` 只能通过进程环境变量指定，支持 `dev`、`test`、`prod`，未设置时默认为 `dev`。服务会按需读取同名环境 YAML；统一本地工作流不创建环境 YAML，而由派生环境变量覆盖本机连接参数。
 
 实际环境 YAML 一律不提交 Git：
 
 - `configs/config.yaml`：基础配置，不含环境特定凭据；
-- `configs/config.dev.example.yaml`、`configs/config.prod.example.yaml`：环境模板，值为占位符，随仓库提交；
-- `configs/config.dev.yaml`、`configs/config.prod.yaml`：实际环境配置，可含真实凭据，已被 `.gitignore` 忽略。
+- `configs/config.dev.example.yaml`、`configs/config.prod.example.yaml`：历史环境模板，值为占位符，随仓库提交；
+- 实际环境 YAML 仅用于非统一工作流；不得作为本地日常运行的第二份配置来源。
 
-首次本地开发前，从开发模板复制并填写本机值：
+本地 Go、RAG、容器和 VS Code 调试的唯一可编辑配置是仓库根目录 `deploy/.env.local`。执行 `make sync-env` 后，派生的 `deploy/.runtime/native.env` 会注入正确的数据库地址、JWT 与端口；不要为日常开发再创建 `configs/config.dev.yaml` 或服务级 `.env`。
 
-```zsh
-cd base-go-api
-cp configs/config.dev.example.yaml configs/config.dev.yaml
-# 编辑 configs/config.dev.yaml，至少替换 database.username/password 与 jwt.secret
-```
+## 容器验收栈
 
-数据库与 JWT 可以配置在 YAML 中。本机直接运行或 IDE 调试前，确认 `configs/config.dev.yaml` 中的值正确：
-
-```yaml
-database:
-  url: postgres://127.0.0.1:54329/base_go_api?sslmode=disable
-  username: base_go_api
-  password: your-local-password
-
-jwt:
-  secret: a-random-local-development-secret
-```
-
-`database.url` 只能包含数据库地址、数据库名和连接参数，不能包含用户名或密码；应用会使用 `username`、`password` 生成最终的 PostgreSQL 连接串。
-
-`.env` 只由 Docker Compose 读取，Go 程序不会自动加载它。直接执行 `go run` 或通过 VS Code 调试时，应使用 YAML 配置或在启动配置中显式注入环境变量。
-
-## 方式一：Docker Compose 一键启动
-
-此方式同时运行 PostgreSQL、一次性 migration 容器和 API 容器，适合不需要断点调试时使用。
+在仓库根目录首次执行 `make init-env` 并填写 `deploy/.env.local` 后：
 
 ```zsh
-cd base-go-api
-cp .env.example .env
-# 编辑 .env：至少替换 POSTGRES_PASSWORD 和 APP_JWT__SECRET
-docker compose -f docker-compose.dev.yml up --build
+make dev-deps   # 仅启动数据库，不改写 Schema
+make migrate    # 显式执行 Go 与 RAG migration
+make stack      # 后台启动验收栈并等待 Go/RAG 的 /ready
 ```
 
-Compose 按以下顺序启动：`postgres`（健康检查通过）→ `migrate`（成功后退出）→ `api`。Compose 会把 `.env` 中的 PostgreSQL 与 JWT 值以 `APP_*` 环境变量注入容器内应用，因此该方式无需 `configs/config.dev.yaml` 也能完整运行。
-
-启动后可访问：
-
-- API：<http://127.0.0.1:8080>
-- Swagger：<http://127.0.0.1:8080/swagger/index.html>
-- 存活检查：`curl http://127.0.0.1:8080/health`
-- 数据库就绪检查：`curl http://127.0.0.1:8080/ready`
-
-首次 migration 会写入内置管理员账号 `admin / admin123`，仅供本地开发使用。
-
-停止容器但保留本地数据：
-
-```zsh
-docker compose -f docker-compose.dev.yml down
-```
-
-确实需要重建本机开发数据库时，再删除命名卷：
-
-```zsh
-docker volume rm base_go_api_postgres_data
-```
+`make stack` 的依赖顺序为 `postgres` → Go/RAG migration → Go/RAG API。Go API 地址为 <http://127.0.0.1:18080>，Swagger 为 <http://127.0.0.1:18080/swagger/index.html>。`make dev-down` 只停止容器、不删除数据卷；日志用 `make logs SERVICE=api` 查看。
 
 ## 方式二：VS Code 断点调试
 
-此方式只用 Docker 运行 PostgreSQL，API 与 migration 由本机 Go 调试器启动。请勿同时运行 Compose 的 `api` 服务，否则会占用本机 `8080` 端口。
+此方式只用 Docker 运行 PostgreSQL，API 与 migration 由本机 Go 调试器启动。请勿同时运行 Compose 的 `api` 服务，否则会占用本机 `18080` 端口。
 
 ### 1. 准备配置和数据库
 
-首次调试前，先创建本机实际开发配置并设置本地数据库密码：
+首次调试前，先在仓库根目录创建统一环境并启动数据库：
 
 ```zsh
-cd base-go-api
-cp configs/config.dev.example.yaml configs/config.dev.yaml   # 若尚未创建
-# 编辑 configs/config.dev.yaml：替换 database.username/password 与 jwt.secret
-cp .env.example .env
+cd ..
+make init-env
+# 编辑 deploy/.env.local：替换数据库密码
+make dev-deps
+make sync-env
 ```
 
-将 `configs/config.dev.yaml` 的 `database.password` 改为与 `.env` 中 `POSTGRES_PASSWORD` 相同的值。然后只启动 PostgreSQL：
-
-```zsh
-docker compose -f docker-compose.dev.yml up -d --wait postgres
-```
+派生的 `deploy/.runtime/native.env` 提供原生运行所需的数据库与 JWT 参数；它由 `make sync-env` 生成，不能手工编辑。
 
 ### 2. 在 VS Code 执行 migration
 
 仓库根目录的 [`.vscode/launch.json`](../.vscode/launch.json) 已提供以下调试配置：
 
-- `Go Migration (dev)`：等价于 `APP_ENV=dev go run ./cmd/migrate up --kind all`；
-- `Go API (dev)`：等价于 `APP_ENV=dev go run ./cmd/api`。
+- `Go Migration (dev)`：在同步派生环境后执行 migration；
+- `Go API (dev)`：在同步派生环境后启动 API。
 
 在“运行和调试”面板先选择 `Go Migration (dev)` 并按 `F5`。该任务是一次性执行，成功后会自动结束；新增或修改 migration 后也应重新执行一次。
 
@@ -122,11 +76,11 @@ docker compose -f docker-compose.dev.yml up -d --wait postgres
 
 选择 `Go API (dev)` 并按 `F5`，即可在 Go 代码中设置断点。启动成功后使用上述 `/health`、`/ready` 或 Swagger 地址验证服务。
 
-不使用 VS Code 时，可在 `base-go-api` 目录执行相同命令：
+不使用 VS Code 时，在仓库根目录执行：
 
 ```zsh
-APP_ENV=dev go run ./cmd/migrate up --kind all
-APP_ENV=dev go run ./cmd/api
+make migrate
+make api
 ```
 
 ## 测试

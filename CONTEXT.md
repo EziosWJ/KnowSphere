@@ -11,7 +11,7 @@
 - **仓库类型**: monorepo
 - **交流 / 输出语言**: 中文
 - **产品架构**: React → Go Platform Backend → Python RAG Engine → PostgreSQL + pgvector → Embedding / Reranker / LLM。行业差异通过配置和知识数据表达，核心代码不绑定任何单一业务行业。
-- **当前仓库职责**: React 管理与使用界面（`react-admin/`）+ Go 平台后台 REST API（`base-go-api/`）。Python RAG Engine 将作为独立服务接入，负责文档解析、切片、Embedding、向量检索、Rerank、Prompt 构建、LLM 调用和引用生成。
+- **当前仓库职责**: React 管理与使用界面（`react-admin/`）+ Go 平台后台 REST API（`base-go-api/`）+ 独立 Python RAG Engine（`knowsphere-rag/`，第一阶段工程设计已确认、待实施）。RAG Engine 负责文档解析、切片、Embedding、向量检索、Rerank、Prompt 构建、LLM 调用和引用生成；Go 通过内部 API 对接，不参与 RAG Pipeline 执行。
 - **当前后端事实**: `base-go-api/` 是可运行的 Go 后端（Gin、配置、PostgreSQL 连接池、Goose、统一响应、CORS、可观测性与 Swagger），已迁移认证、角色、菜单、部门、用户、字典、系统配置、本地文件管理和日志管理接口。文件内容存于配置的本地根目录（开发 Compose 使用持久化 Volume），数据库仅保存元数据和相对路径；删除保持元数据软删，不删除物理内容。所有管理模块的成功写操作写入操作审计日志；登录日志与操作日志的查询、详情与清空接口已迁移，清空受 `system.log-clear-enabled` 配置门控，操作日志查询通过 LEFT JOIN sys_user 回填 operator_name。全部已迁移接口均有 HTTP 契约测试与 PostgreSQL 集成测试覆盖，Swagger 随实现同步生成。
 - **脚手架占位内容**: 脚手架的"占位"示例（如 HelloWorld、UserTable、示例组件等）**不是真正的业务概念**，只是脚手架产物。真正的业务领域术语应来自后续的业务对话，而不是反向推导脚手架示例。
 
@@ -21,6 +21,7 @@
 /
 ├── react-admin/      # 前端（管理后台 SPA）
 ├── base-go-api/      # Go REST API（后端接口在此开发）
+├── knowsphere-rag/   # Python RAG 执行服务（待实施）
 ├── record/           # 项目过程记录
 ├── docs/
 │   ├── adr/          # 架构决策记录（ADR）
@@ -121,6 +122,9 @@ base-go-api/
 | 术语 | 同义词 / 禁用词 | 定义 |
 | --- | --- | --- |
 | 操作审计日志 | 操作日志（查询功能名称）、技术日志 | 对管理模块一次成功写操作的业务记录，标识执行者、请求及被操作资源。 |
+| RAG Profile | RAG 策略、Pipeline 配置 | 知识库引用的、不可变且可版本追溯的索引、检索和生成策略集合。 |
+| 知识库索引版本 | 知识库版本 | 使用同一 Embedding 模型、维度和 RAG Profile 构建的知识库可检索版本；任一时刻只有一个活动版本。 |
+| 文档索引版本 | 文档版本 | 同一文档在某个知识库索引版本中的一次完整索引结果；重索引完成后原子替换活动结果。 |
 
 ## 产品领域约定（目标架构）
 
@@ -129,13 +133,15 @@ base-go-api/
 - **应用（App）与知识库（Knowledge Base）是不同领域对象**：应用是面向终端用户的问答入口与配置载体；知识库是可复用的知识数据集合。
 - **一个应用可以关联多个知识库**；**一个知识库可以被多个应用复用**。
 - **行业差异通过配置和知识数据表达，禁止写死行业判断**：核心代码不得出现 `if industry == "veteran"` 一类判断，退役军人、房地产、税务、社保等场景差异由知识库、Prompt、检索策略与业务规则配置承载。
-- **Python RAG Engine 是独立服务**（规划为 `knowsphere-rag`），负责文档解析、切片、Embedding、向量检索、Rerank、Prompt 构建、LLM 调用与引用生成；Go 平台后台通过内部 API 对接，不在 Go 仓库内实现 RAG。
+- **Python RAG Engine 是独立服务**（`knowsphere-rag/`）：它与 Go 服务同属本 monorepo，但独立构建、镜像、数据库迁移和部署；负责文档解析、切片、Embedding、向量检索、Rerank、Prompt 构建、LLM 调用与引用生成。Go 平台后台通过内部 API 对接，不在 Go 工程内实现 RAG。
 - **服务标识约定**：前端 `knowsphere-web`，Go 后台 `knowsphere-api`，Python RAG 服务 `knowsphere-rag`。
+- **数据所有权**：Go 管理产品层数据；Python 管理 `rag` Schema 中的 RAG 执行数据。两侧通过稳定资源 ID 关联，不能同时修改同一核心表。
 
 ## 边界与职责约定（已确认）
 
 - **前端改动范围**: `react-admin/src/**`，不要新建顶层 `src/`。
 - **后端改动范围**: `base-go-api/**`，不要在仓库根目录新建散落的 Go `src/`。
+- **RAG 改动范围**: `knowsphere-rag/**`；RAG 服务使用其自身的 `src/`、测试、迁移和部署目录，不修改 Go 或前端以实现 RAG Pipeline。
 - **脚手架结构参考**: 只看单个子模块，不要批量扫目录。
 - **架构参考**: 只在 `docs/` 或 `experience/` 下找摘要。
 

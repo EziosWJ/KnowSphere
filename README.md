@@ -30,12 +30,13 @@ Embedding / Reranker / LLM
 
 ## 当前仓库职责
 
-当前仓库承载知域的 **React 前端** 和 **Go 平台后台**：
+当前仓库承载知域的 **React 前端**、**Go 平台后台**，以及将以独立服务形态建设的 Python RAG Engine：
 
 - `react-admin/`：React 管理与使用界面（SPA）
 - `base-go-api/`：Go 平台后台 REST API
+- `knowsphere-rag/`：Python RAG Engine（第一阶段工程设计已确认，待实施）
 
-**Python RAG Engine 将作为独立服务接入**，负责文档解析、切片、Embedding、向量检索、Rerank、Prompt 构建、LLM 调用和引用生成。本仓库当前不包含 Python 代码，RAG 能力通过独立服务（`knowsphere-rag`）对外提供，本仓库中的 Go 后台通过内部 API 对接。
+`knowsphere-rag` 保持独立构建、镜像、数据库迁移和部署边界，负责文档解析、切片、Embedding、向量检索、Rerank、Prompt 构建、LLM 调用和引用生成。后续 Go 后台通过内部 API 对接，而不参与 RAG Pipeline 的执行。
 
 ## 能力状态
 
@@ -59,7 +60,7 @@ Embedding / Reranker / LLM
 
 ### 规划能力
 
-- Python RAG Engine 接入（`knowsphere-rag`）
+- Python RAG Engine（`knowsphere-rag`，第一阶段工程设计已确认，待实施）
 - PostgreSQL + pgvector 向量检索
 - Embedding / Reranker / LLM 模型服务
 
@@ -68,6 +69,7 @@ Embedding / Reranker / LLM
 ```
 ├── react-admin/   # 前端（React 管理与使用界面）
 ├── base-go-api/   # 后端（Go 平台后台 REST API）
+├── knowsphere-rag/ # Python RAG 执行服务（待实施）
 ├── docs/
 │   ├── adr/       # 架构决策记录
 │   └── agents/    # Agent skills 仓库级配置
@@ -85,47 +87,33 @@ Go 1.26 · Gin · GORM · PostgreSQL · Goose migration · Koanf 配置 · JWT �
 
 ## 快速开始
 
-### 后端
+### 本地运行
 
-两种方式任选其一，详见 [base-go-api/README.md](base-go-api/README.md)。
-
-**方式一：Docker Compose 一键启动**（PostgreSQL + migration + API）
+本地跨服务编排只使用根目录的 `deploy/` 与 `Makefile`，详见 [deploy/README.md](deploy/README.md)。首次使用：
 
 ```zsh
-cd base-go-api
-cp .env.example .env
-# 编辑 .env：替换 POSTGRES_PASSWORD 与 APP_JWT__SECRET
-docker compose -f docker-compose.dev.yml up --build
+make init-env
+# 编辑 deploy/.env.local，至少替换 POSTGRES_PASSWORD
+make dev-deps       # 仅 PostgreSQL + pgvector，不执行 migration
+make migrate        # 显式执行 Go 与 RAG migration
+make stack          # Go API :18080 + RAG API :18100，等待健康
 ```
 
-启动后访问 <http://127.0.0.1:8080>，Swagger 在 <http://127.0.0.1:8080/swagger/index.html>。首次 migration 写入内置管理员 `admin / admin123`（仅本地开发）。
-
-**方式二：本机运行 + VS Code 断点调试**
-
-```zsh
-cd base-go-api
-cp configs/config.dev.example.yaml configs/config.dev.yaml
-# 编辑 configs/config.dev.yaml：替换 database.username/password 与 jwt.secret
-docker compose -f docker-compose.dev.yml up -d --wait postgres
-APP_ENV=dev go run ./cmd/migrate up --kind all
-APP_ENV=dev go run ./cmd/api
-```
-
-后端默认监听 `:8099`。测试：`go test ./...`，集成测试 `go test -tags=integration ./integration`（需 Docker）。
+Swagger：<http://127.0.0.1:18080/swagger/index.html>；健康检查：`/health`，数据库就绪检查：`/ready`。原生 Go/Python 进程仍用于断点调试，但与 Compose 使用同一份 `deploy/.env.local` 派生配置。
 
 ### 前端
 
 ```zsh
-cd react-admin
-npm install
-npm run dev   # 默认 http://localhost:5173
+make web   # http://127.0.0.1:15173
 ```
 
-前端通过 `VITE_API_BASE_URL` 指定后端地址（默认同源相对路径）；开发时可在 `.env.local` 中设置为 `http://127.0.0.1:8099`。
+前端开发请求保持相对路径 `/api`，由 Vite 代理到运行在 `18080` 的 Go API；不在前端本机配置中写死 API 地址。
 
 ## 文档
 
 - 后端启动与调试细节：[base-go-api/README.md](base-go-api/README.md)
+- 本地 PostgreSQL 17 + pgvector：[docs/pgvector-local-development.md](docs/pgvector-local-development.md)
 - 领域术语与架构约定：[CONTEXT.md](CONTEXT.md)
 - 架构决策：[docs/adr/](docs/adr/)
+- RAG Engine V0.1 架构：[ADR-0007](docs/adr/0007-rag-engine-v01-architecture.md)
 - 品牌与底层标识迁移计划：[docs/rename-plan.md](docs/rename-plan.md)
