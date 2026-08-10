@@ -43,7 +43,7 @@ make migrate    # 显式执行 Go 与 RAG migration
 make stack      # 后台启动验收栈并等待 Go/RAG 的 /ready
 ```
 
-`make stack` 的依赖顺序为 `postgres` → Go/RAG migration → Go/RAG API。Go API 地址为 <http://127.0.0.1:18080>，Swagger 为 <http://127.0.0.1:18080/swagger/index.html>。`make dev-down` 只停止容器、不删除数据卷；日志用 `make logs SERVICE=api` 查看。
+`make migrate` 是唯一执行 Go 与 RAG migration 的命令；首次初始化或更新 migration 后必须在启动前显式运行。`make stack` 的依赖顺序仅为 `postgres` → Go/RAG API，不会执行 migration。Go API 地址为 <http://127.0.0.1:18080>，Swagger 为 <http://127.0.0.1:18080/swagger/index.html>。`make dev-down` 只停止容器、不删除数据卷；日志用 `make logs SERVICE=api` 查看。
 
 ## 方式二：VS Code 断点调试
 

@@ -34,7 +34,7 @@ migrate: dev-deps ## 显式执行 Go 与 RAG migration
 	@$(DEV_COMPOSE) run --build --rm go-migrate
 	@$(DEV_COMPOSE) run --build --rm rag-migrate
 
-stack: dev-deps ## 后台启动 Go/RAG 验收栈并等待健康
+stack: dev-deps ## 后台启动已迁移的 Go/RAG 验收栈并等待健康
 	@$(DEV_COMPOSE) up -d --build --wait api rag-api
 
 logs: ## 查看服务日志；可选 SERVICE=api 或 rag-api

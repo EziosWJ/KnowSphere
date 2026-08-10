@@ -96,7 +96,7 @@ make init-env
 # 编辑 deploy/.env.local，至少替换 POSTGRES_PASSWORD
 make dev-deps       # 仅 PostgreSQL + pgvector，不执行 migration
 make migrate        # 显式执行 Go 与 RAG migration
-make stack          # Go API :18080 + RAG API :18100，等待健康
+make stack          # 已迁移的 Go API :18080 + RAG API :18100，等待健康
 ```
 
 Swagger：<http://127.0.0.1:18080/swagger/index.html>；健康检查：`/health`，数据库就绪检查：`/ready`。原生 Go/Python 进程仍用于断点调试，但与 Compose 使用同一份 `deploy/.env.local` 派生配置。

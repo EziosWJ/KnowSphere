@@ -22,7 +22,7 @@ make dev-deps                 # 后台启动并等待 PostgreSQL 健康
 make logs SERVICE=postgres    # 订阅 PostgreSQL 日志
 make dev-down                 # 停止依赖，不删除数据卷
 make migrate                  # 显式执行 Go 与 RAG migration
-make stack                    # 后台启动 Go API :18080 和 RAG API :18100，并等待健康
+make stack                    # 启动已迁移的 Go API :18080 和 RAG API :18100，并等待健康
 make api                      # 原生启动 Go API：http://127.0.0.1:18080
 make rag                      # 原生启动 RAG API：http://127.0.0.1:18100
 make web                      # 原生启动前端：http://127.0.0.1:15173
@@ -35,6 +35,6 @@ make verify                   # Compose、Go/RAG 测试的统一验证
 
 `make api`、`make rag` 和 `make web` 均先生成并读取 `deploy/.runtime/native.env`。前端请求固定使用相对路径 `/api`，Vite 会代理到环境文件生成的 Go API 地址。VS Code 的 Go/RAG 启动配置也会在调试前同步同一份环境文件。
 
-`make stack` 的依赖顺序为 `postgres` → 各自 migration → API；容器内数据库地址固定为 `postgres:5432`。Go API 的 `/ready` 与 RAG API 的 `/ready` 均通过后命令才返回。前端和 RAG Worker 不属于默认验收栈：前端保持原生热更新，Worker 需要真实 Embedding 配置。
+`make migrate` 是唯一执行 Go 与 RAG migration 的命令；应在首次初始化或拉取到新的 migration 后、启动服务前显式执行。`make stack` 只依赖健康的 `postgres` 并启动 API，绝不执行 migration。容器内数据库地址固定为 `postgres:5432`。Go API 的 `/ready` 与 RAG API 的 `/ready` 均通过后命令才返回。前端和 RAG Worker 不属于默认验收栈：前端保持原生热更新，Worker 需要真实 Embedding 配置。
 
 测试数据库使用 `knowsphere-test` Compose 项目、`knowsphere_test_postgres_data` 卷和 `15432` 端口，绝不读取或重置开发数据库。`make test-db-reset` 是唯一清空该测试卷的命令；`make dev-down` 与 `make test-db-down` 均保留数据卷。

@@ -46,7 +46,7 @@ docker compose --project-name knowsphere-dev --env-file deploy/.env.local \
 
 ## 运行 Go 后端
 
-显式迁移，或启动带 migration 的容器验收栈：
+先显式迁移，再启动容器验收栈：
 
 ```zsh
 make migrate

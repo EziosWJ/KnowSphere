@@ -50,8 +50,8 @@ services:
       APP_LOG__LEVEL: debug
       APP_LOG__FORMAT: text
     depends_on:
-      go-migrate:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
     ports:
       - "${HOST_BIND_ADDRESS:-0.0.0.0}:${API_PORT:-18080}:8080"
     volumes:
@@ -88,8 +88,8 @@ services:
       RAG_DATABASE__PASSWORD: ${POSTGRES_PASSWORD:?run make init-env and set POSTGRES_PASSWORD}
       RAG_INTERNAL_API_KEY: ${RAG_INTERNAL_API_KEY:?run make init-env and set RAG_INTERNAL_API_KEY}
     depends_on:
-      rag-migrate:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
     ports:
       - "${HOST_BIND_ADDRESS:-0.0.0.0}:${RAG_PORT:-18100}:8100"
     volumes:
@@ -114,8 +114,8 @@ services:
       RAG_MODELS__EMBEDDING__MODEL: ${RAG_EMBEDDING_MODEL:-}
       RAG_MODELS__EMBEDDING__API_KEY: ${RAG_EMBEDDING_API_KEY:-}
     depends_on:
-      rag-migrate:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
     command: ["python", "-m", "knowsphere_rag.worker"]
     volumes:
       - rag_documents:/var/lib/knowsphere-rag/documents
