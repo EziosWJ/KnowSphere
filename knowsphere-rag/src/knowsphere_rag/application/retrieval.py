@@ -1,16 +1,18 @@
-"""检索用例：活动索引隔离、Metadata 过滤、重排与最小调试追踪。"""
+"""Haystack 检索 Pipeline 用例与 KnowSphere 领域结果映射。"""
 
 from __future__ import annotations
 
 import time
 from typing import Any, Protocol
 
+from haystack import AsyncPipeline, Document
+
 from knowsphere_rag.domain.retrieval import (
     ActiveKnowledgeBaseIndex,
     RetrievalCandidate,
     RetrievalResult,
 )
-from knowsphere_rag.infrastructure.model_clients import ModelClientError, RerankResult
+from knowsphere_rag.infrastructure.model_clients import ModelClientError
 
 
 class RetrievalRepository(Protocol):
@@ -18,32 +20,23 @@ class RetrievalRepository(Protocol):
         self, knowledge_base_ids: list[str]
     ) -> list[ActiveKnowledgeBaseIndex]: ...
 
-    async def search(
-        self,
-        *,
-        indexes: list[ActiveKnowledgeBaseIndex],
-        query_vector: list[float],
-        metadata_filter: dict[str, Any],
-        limit: int,
-    ) -> list[RetrievalCandidate]: ...
 
-
-class EmbeddingPort(Protocol):
-    async def embed(self, texts: list[str]) -> list[list[float]]: ...
-
-
-class RerankerPort(Protocol):
-    async def rerank(self, query: str, documents: list[str]) -> list[RerankResult]: ...
-
-
-class QueryRewriterPort(Protocol):
-    async def rewrite(self, query: str) -> str: ...
+class RetrievalPipelineFactory(Protocol):
+    def retrieval_pipeline(self, profile_id: str, profile_version: int) -> AsyncPipeline: ...
 
 
 class RetrievalTraceRecorder(Protocol):
-    async def record(self, *, request_id: str, indexes: list[ActiveKnowledgeBaseIndex], status: str,
-                     candidates: list[RetrievalCandidate], reranker_degraded: bool,
-                     timings_ms: dict[str, float], debug_payload: dict[str, Any] | None) -> None: ...
+    async def record(
+        self,
+        *,
+        request_id: str,
+        indexes: list[ActiveKnowledgeBaseIndex],
+        status: str,
+        candidates: list[RetrievalCandidate],
+        reranker_degraded: bool,
+        timings_ms: dict[str, float],
+        debug_payload: dict[str, Any] | None,
+    ) -> None: ...
 
 
 class IncompatibleKnowledgeBaseIndexesError(ValueError):
@@ -54,15 +47,11 @@ class RetrievalService:
     def __init__(
         self,
         repository: RetrievalRepository,
-        embedding: EmbeddingPort,
-        reranker: RerankerPort | None = None,
-        query_rewriter: QueryRewriterPort | None = None,
+        pipelines: RetrievalPipelineFactory,
         trace_recorder: RetrievalTraceRecorder | None = None,
     ) -> None:
         self._repository = repository
-        self._embedding = embedding
-        self._reranker = reranker
-        self._query_rewriter = query_rewriter
+        self._pipelines = pipelines
         self._trace_recorder = trace_recorder
 
     async def retrieve(
@@ -80,86 +69,97 @@ class RetrievalService:
         if not 1 <= len(knowledge_base_ids) <= 10:
             raise ValueError("knowledge_base_ids 必须包含 1 到 10 个知识库")
         _validate_metadata_filter(metadata_filter)
+
         started = time.perf_counter()
         indexes = await self._repository.active_indexes(knowledge_base_ids)
         if len(indexes) != len(set(knowledge_base_ids)):
             raise ValueError("存在不存在或未启用的知识库")
         _assert_compatible(indexes)
-        config = indexes[0].retrieval_config
-        rewritten_query = normalized_query
-        rewrite_reason = None
-        if config.get("query_rewrite_enabled", False):
-            if self._query_rewriter is None:
-                rewrite_reason = "rewriter_not_configured"
-            else:
-                try:
-                    candidate = (await self._query_rewriter.rewrite(normalized_query)).strip()
-                    if candidate:
-                        rewritten_query = candidate
-                    else:
-                        rewrite_reason = "empty_rewrite"
-                except ModelClientError:
-                    rewrite_reason = "rewriter_unavailable"
-        embedding_started = time.perf_counter()
-        embeddings = await self._embedding.embed([rewritten_query])
-        if len(embeddings) != 1 or not embeddings[0]:
-            raise ModelClientError("embedding", "Embedding 服务未返回查询向量")
-        query_vector = embeddings[0]
-        expected_dimension = indexes[0].embedding_dimension
-        if expected_dimension is not None and len(query_vector) != expected_dimension:
-            raise IncompatibleKnowledgeBaseIndexesError("查询向量维度与活动知识库索引不一致")
+        profile = indexes[0]
+        config = profile.retrieval_config
         top_k = int(config.get("top_k", 10))
-        threshold = float(config.get("min_vector_score", 0))
-        candidates = await self._repository.search(
-            indexes=indexes,
-            query_vector=query_vector,
-            metadata_filter=metadata_filter,
-            limit=top_k,
+        rerank_top_k = int(config.get("rerank_top_k", 5))
+        pipeline = self._pipelines.retrieval_pipeline(
+            profile.rag_profile_id, profile.rag_profile_version
         )
-        candidates = [candidate for candidate in candidates if candidate.vector_score >= threshold]
-        retrieved_candidates = list(candidates)
-        reranker_degraded = False
-        rerank_started = time.perf_counter()
-        if candidates and config.get("reranker_enabled", True):
-            if self._reranker is None:
-                reranker_degraded = True
-            else:
-                try:
-                    candidates = await self._rerank(rewritten_query, candidates)
-                except ModelClientError:
-                    if config.get("reranker_required", False):
-                        raise
-                    reranker_degraded = True
+        try:
+            output = await pipeline.run_async(
+                data={
+                    "query_rewrite": {
+                        "query": normalized_query,
+                        "enabled": bool(config.get("query_rewrite_enabled", False)),
+                    },
+                    "retriever": {
+                        "filters": _build_filters(indexes, metadata_filter),
+                        "top_k": top_k,
+                    },
+                    "score_filter": {
+                        "min_score": float(config.get("min_vector_score", 0.0))
+                    },
+                    "reranker": {
+                        "enabled": bool(config.get("reranker_enabled", True)),
+                        "required": bool(config.get("reranker_required", False)),
+                        "top_k": rerank_top_k,
+                    },
+                },
+                include_outputs_from={
+                    "query_rewrite",
+                    "query_embedder",
+                    "retriever",
+                    "score_filter",
+                    "reranker",
+                },
+            )
+        except Exception as exc:
+            if "query_embedder" in str(exc).lower() or "embedding" in str(exc).lower():
+                raise ModelClientError("embedding", "Embedding 服务不可用或响应无效") from exc
+            raise
+
+        query_embedding = output["query_embedder"]["embedding"]
+        if len(query_embedding) != profile.embedding_dimension:
+            raise IncompatibleKnowledgeBaseIndexesError("查询向量维度与活动知识库索引不一致")
+        retrieved_documents = output["score_filter"]["documents"]
+        final_documents = output["reranker"]["documents"]
+        degraded = bool(output["reranker"]["degraded"])
+        reranker_applied = bool(config.get("reranker_enabled", True)) and not degraded
+        candidates = [
+            _to_candidate(document, reranker_applied=reranker_applied)
+            for document in final_documents
+        ]
         status = "sufficient" if candidates else "insufficient"
         timings_ms = {
-            "embedding": round((rerank_started - embedding_started) * 1000, 2),
-            "rerank": round((time.perf_counter() - rerank_started) * 1000, 2),
+            "embedding": 0.0,
+            "rerank": 0.0,
             "total": round((time.perf_counter() - started) * 1000, 2),
         }
+        rewrite = output["query_rewrite"]
         debug_payload = None
         if debug:
             debug_payload = {
                 "query_rewrite": {
-                    "applied": rewritten_query != normalized_query,
-                    "query": _redact(rewritten_query),
-                    "fallback_reason": rewrite_reason,
+                    "applied": rewrite["query"] != normalized_query,
+                    "query": _redact(rewrite["query"]),
+                    "fallback_reason": rewrite["fallback_reason"] or None,
                 },
-                "candidates": [
+                "retrieval_candidates": [
+                    {
+                        "chunk_id": document.id,
+                        "vector_score": document.score,
+                    }
+                    for document in retrieved_documents
+                ],
+                "reranked_candidates": [
                     {
                         "chunk_id": candidate.chunk_id,
-                        "document_id": candidate.document_id,
                         "vector_score": candidate.vector_score,
                         "rerank_score": candidate.rerank_score,
                     }
                     for candidate in candidates
                 ],
-                "retrieval_candidates": [
-                    {"chunk_id": candidate.chunk_id, "vector_score": candidate.vector_score}
-                    for candidate in retrieved_candidates
-                ],
-                "reranked_candidates": [
+                "candidates": [
                     {
                         "chunk_id": candidate.chunk_id,
+                        "document_id": candidate.document_id,
                         "vector_score": candidate.vector_score,
                         "rerank_score": candidate.rerank_score,
                     }
@@ -170,9 +170,9 @@ class RetrievalService:
         result = RetrievalResult(
             status=status,
             candidates=candidates,
-            reranker_degraded=reranker_degraded,
+            reranker_degraded=degraded,
             debug=debug_payload,
-            context_max_tokens=int(indexes[0].generation_config.get("context_max_tokens", 6000)),
+            context_max_tokens=int(profile.generation_config.get("context_max_tokens", 6000)),
         )
         if self._trace_recorder:
             await self._trace_recorder.record(
@@ -180,38 +180,79 @@ class RetrievalService:
                 indexes=indexes,
                 status=status,
                 candidates=candidates,
-                reranker_degraded=reranker_degraded,
+                reranker_degraded=degraded,
                 timings_ms=timings_ms,
                 debug_payload=debug_payload,
             )
         return result
 
-    async def _rerank(
-        self, query: str, candidates: list[RetrievalCandidate]
-    ) -> list[RetrievalCandidate]:
-        assert self._reranker is not None
-        results = await self._reranker.rerank(query, [candidate.content for candidate in candidates])
-        by_index = {result.index: result.score for result in results if 0 <= result.index < len(candidates)}
-        reranked = [
-            RetrievalCandidate(
-                chunk_id=candidate.chunk_id,
-                document_id=candidate.document_id,
-                content=candidate.content,
-                metadata=candidate.metadata,
-                vector_score=candidate.vector_score,
-                rerank_score=by_index.get(index),
-            )
-            for index, candidate in enumerate(candidates)
-            if index in by_index
-        ]
-        return sorted(reranked, key=lambda candidate: candidate.rerank_score or 0, reverse=True)
+
+def _build_filters(
+    indexes: list[ActiveKnowledgeBaseIndex], metadata_filter: dict[str, Any]
+) -> dict[str, Any]:
+    document_version_keys = [
+        key for index in indexes for key in index.active_document_version_keys
+    ]
+    conditions: list[dict[str, Any]] = [
+        {
+            "field": "meta.knowledge_base_id",
+            "operator": "in",
+            "value": [index.knowledge_base_id for index in indexes],
+        },
+        {
+            "field": "meta.document_version_key",
+            "operator": "in",
+            "value": document_version_keys or ["__no_active_document__"],
+        },
+        {
+            "operator": "OR",
+            "conditions": [
+                {
+                    "operator": "AND",
+                    "conditions": [
+                        {
+                            "field": "meta.knowledge_base_id",
+                            "operator": "==",
+                            "value": index.knowledge_base_id,
+                        },
+                        {
+                            "field": "meta.knowledge_base_index_version",
+                            "operator": "==",
+                            "value": index.index_version,
+                        },
+                    ],
+                }
+                for index in indexes
+            ],
+        },
+    ]
+    conditions.extend(
+        {"field": f"meta.{key}", "operator": "==", "value": value}
+        for key, value in metadata_filter.items()
+    )
+    return {"operator": "AND", "conditions": conditions}
+
+
+def _to_candidate(document: Document, *, reranker_applied: bool) -> RetrievalCandidate:
+    vector_score = document.meta.get("vector_score", document.score)
+    return RetrievalCandidate(
+        chunk_id=document.id,
+        document_id=str(document.meta["document_id"]),
+        content=document.content or "",
+        metadata=dict(document.meta),
+        vector_score=float(vector_score or 0.0),
+        rerank_score=float(document.score) if reranker_applied and document.score is not None else None,
+    )
 
 
 def _assert_compatible(indexes: list[ActiveKnowledgeBaseIndex]) -> None:
+    profiles = {(index.rag_profile_id, index.rag_profile_version) for index in indexes}
     aliases = {index.embedding_model_alias for index in indexes}
     dimensions = {index.embedding_dimension for index in indexes}
-    if len(aliases) != 1 or len(dimensions) != 1 or None in dimensions:
-        raise IncompatibleKnowledgeBaseIndexesError("联合检索要求相同的 Embedding 模型别名和维度")
+    if len(profiles) != 1 or len(aliases) != 1 or len(dimensions) != 1 or None in dimensions:
+        raise IncompatibleKnowledgeBaseIndexesError(
+            "联合检索要求相同的 RAG Profile、Embedding 模型别名和维度"
+        )
 
 
 def _validate_metadata_filter(metadata_filter: dict[str, Any]) -> None:

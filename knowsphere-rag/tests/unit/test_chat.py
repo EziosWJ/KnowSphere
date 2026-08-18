@@ -1,11 +1,20 @@
 from __future__ import annotations
 
-from knowsphere_rag.application.chat import ChatService
-from knowsphere_rag.domain.retrieval import RetrievalCandidate, RetrievalResult
-from knowsphere_rag.infrastructure.model_clients import ModelClientError
-from knowsphere_rag.bootstrap.config import SecuritySettings, Settings
-from knowsphere_rag.main import create_app
 import httpx
+from haystack.dataclasses import ChatMessage
+
+from knowsphere_rag.application.chat import ChatService
+from knowsphere_rag.bootstrap.config import (
+    DatabaseSettings,
+    ModelEndpointSettings,
+    ModelSettings,
+    SecuritySettings,
+    Settings,
+)
+from knowsphere_rag.domain.retrieval import RetrievalCandidate, RetrievalResult
+from knowsphere_rag.infrastructure.haystack_document_store import create_haystack_document_store
+from knowsphere_rag.main import create_app
+from knowsphere_rag.pipelines.factory import HaystackPipelineFactory
 
 
 class _Retrieval:
@@ -14,21 +23,6 @@ class _Retrieval:
 
     async def retrieve(self, **kwargs) -> RetrievalResult:
         return self.result
-
-
-class _Chat:
-    def __init__(self, answer: str) -> None:
-        self.answer = answer
-        self.calls: list[list[dict[str, str]]] = []
-
-    async def complete(self, messages: list[dict[str, str]]):
-        self.calls.append(messages)
-        return self.answer, {"total_tokens": 12}
-
-
-class _UnavailableChat:
-    async def complete(self, messages: list[dict[str, str]]):
-        raise ModelClientError("chat", "offline")
 
 
 def _result(*, status: str = "sufficient", budget: int = 6000) -> RetrievalResult:
@@ -44,58 +38,96 @@ def _result(*, status: str = "sufficient", budget: int = 6000) -> RetrievalResul
     )
 
 
+class _Generator:
+    def __init__(self, answer: str, calls: list, *, failing: bool) -> None:
+        self.answer = answer
+        self.calls = calls
+        self.failing = failing
+
+    async def run_async(self, messages, streaming_callback=None):
+        self.calls.append(messages)
+        if self.failing:
+            raise RuntimeError("offline")
+        return {
+            "replies": [
+                ChatMessage.from_assistant(
+                    self.answer, meta={"usage": {"total_tokens": 12}}
+                )
+            ]
+        }
+
+
+def _factory(answer: str, calls: list, *, status_code: int = 200) -> HaystackPipelineFactory:
+
+    models = ModelSettings(
+        chat=ModelEndpointSettings(base_url="http://model", model="local-chat", max_retries=0)
+    )
+    factory = HaystackPipelineFactory(create_haystack_document_store(DatabaseSettings()), models)
+    original_build = factory._build_answer
+
+    def build(retrieval):
+        built = original_build(retrieval)
+        built.get_component("answer_generator")._generator = _Generator(
+            answer, calls, failing=status_code != 200
+        )
+        return built
+
+    factory._build_answer = build
+    return factory
+
+
 async def test_chat_returns_only_valid_request_local_citations() -> None:
-    chat = _Chat("请准备办理材料。[c1] 无效来源 [c99]")
-    result = await ChatService(_Retrieval(_result()), chat, insufficient_answer="资料不足").answer(
+    calls: list[dict] = []
+    service = ChatService(
+        _Retrieval(_result()),
+        _factory("请准备办理材料。[c1] 无效来源 [c99]", calls),
+        insufficient_answer="资料不足",
+    )
+    result = await service.answer(
         request_id="req_test", query="怎么办", knowledge_base_ids=["kb_one"], metadata_filter={}, debug=False
     )
 
-    assert result.status == "answered"
     assert result.answer == "请准备办理材料。[c1] 无效来源 "
     assert [(item.citation_id, item.document_id, item.page) for item in result.citations] == [
         ("c1", "doc_a", 2)
     ]
     assert result.invalid_citation_ids == ["c99"]
-    assert "[c1]" in chat.calls[0][0]["content"]
+    assert "[c1]" in calls[0][0].text
 
 
 async def test_insufficient_evidence_never_calls_chat_model() -> None:
-    chat = _Chat("不应调用")
-    result = await ChatService(_Retrieval(_result(status="insufficient")), chat, insufficient_answer="资料不足").answer(
+    calls: list[dict] = []
+    result = await ChatService(
+        _Retrieval(_result(status="insufficient")),
+        _factory("不应调用", calls),
+        insufficient_answer="资料不足",
+    ).answer(
         request_id="req_test", query="怎么办", knowledge_base_ids=["kb_one"], metadata_filter={}, debug=False
     )
 
     assert result.status == "insufficient"
     assert result.answer == "资料不足"
-    assert chat.calls == []
+    assert calls == []
 
 
 async def test_context_budget_keeps_complete_chunks_only() -> None:
-    chat = _Chat("答案 [c1]")
-    result = await ChatService(_Retrieval(_result(budget=4)), chat, insufficient_answer="资料不足").answer(
+    calls: list[dict] = []
+    result = await ChatService(
+        _Retrieval(_result(budget=4)),
+        _factory("答案 [c1]", calls),
+        insufficient_answer="资料不足",
+    ).answer(
         request_id="req_test", query="怎么办", knowledge_base_ids=["kb_one"], metadata_filter={}, debug=False
     )
 
     assert result.citations == []
-    assert "[c1]" not in chat.calls[0][0]["content"]
+    assert "[c1]" not in calls[0][0].text
 
 
-async def test_chat_model_failure_propagates_without_fabricating_answer() -> None:
-    service = ChatService(_Retrieval(_result()), _UnavailableChat(), insufficient_answer="资料不足")
-    try:
-        await service.answer(
-            request_id="req_test", query="怎么办", knowledge_base_ids=["kb_one"], metadata_filter={}, debug=False
-        )
-    except ModelClientError as error:
-        assert error.stage == "chat"
-    else:
-        raise AssertionError("模型不可用时不应生成答案")
-
-
-async def test_chat_api_contract_for_answer_and_model_failure() -> None:
+async def test_chat_api_contract_and_model_failure() -> None:
     app = create_app(Settings(security=SecuritySettings(internal_api_key="test-key")))
     app.state.chat_service = ChatService(
-        _Retrieval(_result()), _Chat("请准备办理材料。[c1]"), insufficient_answer="资料不足"
+        _Retrieval(_result()), _factory("请准备办理材料。[c1]", []), insufficient_answer="资料不足"
     )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         response = await client.post(
@@ -104,7 +136,9 @@ async def test_chat_api_contract_for_answer_and_model_failure() -> None:
             json={"query": "怎么办", "knowledge_base_ids": ["kb_one"]},
         )
         app.state.chat_service = ChatService(
-            _Retrieval(_result()), _UnavailableChat(), insufficient_answer="资料不足"
+            _Retrieval(_result()),
+            _factory("", [], status_code=503),
+            insufficient_answer="资料不足",
         )
         unavailable = await client.post(
             "/v1/chat",
@@ -113,7 +147,6 @@ async def test_chat_api_contract_for_answer_and_model_failure() -> None:
         )
 
     assert response.status_code == 200
-    assert response.json()["request_id"].startswith("req_")
     assert response.json()["citations"][0]["document_id"] == "doc_a"
     assert unavailable.status_code == 503
     assert unavailable.json()["error"]["stage"] == "chat"

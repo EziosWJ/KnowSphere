@@ -25,9 +25,15 @@ def test_migration_creates_only_rag_schema_and_default_profile() -> None:
                 "WHERE profile_id = 'profile_01J5P1D5RAGDEFAULT0000000' AND version = 1"
             )
             assert cursor.fetchone() == ("1024",)
-            cursor.execute("SELECT indexdef FROM pg_indexes WHERE schemaname = 'rag' "
-                           "AND indexname = 'ix_chunk_embedding_hnsw'")
+            cursor.execute("SELECT to_regclass('rag.haystack_documents')")
+            assert cursor.fetchone() == ("rag.haystack_documents",)
+            cursor.execute(
+                "SELECT indexdef FROM pg_indexes WHERE schemaname = 'rag' "
+                "AND indexname = 'ix_haystack_documents_embedding_hnsw'"
+            )
             assert "USING hnsw" in cursor.fetchone()[0]
+            cursor.execute("SELECT to_regclass('rag.chunk')")
+            assert cursor.fetchone() == (None,)
             cursor.execute(
                 "SELECT count(*) FROM information_schema.tables "
                 "WHERE table_schema = 'public' AND table_name LIKE 'rag_%'"

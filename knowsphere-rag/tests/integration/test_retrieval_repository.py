@@ -1,11 +1,13 @@
-"""针对本地 pgvector 的活动索引与 Metadata 过滤验证。"""
+"""Haystack pgvector 官方 Writer/Retriever 的活动版本过滤验证。"""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
 import asyncpg
-import pytest
+from haystack import Document
+from haystack.components.writers import DocumentWriter
+from haystack_integrations.components.retrievers.pgvector import PgvectorEmbeddingRetriever
 
 from knowsphere_rag.bootstrap.config import load_settings
 from knowsphere_rag.domain.ids import new_prefixed_ulid
@@ -15,31 +17,32 @@ from knowsphere_rag.domain.knowledge_base import (
     KnowledgeBase,
     RagProfileReference,
 )
+from knowsphere_rag.infrastructure.haystack_document_store import create_haystack_document_store
 from knowsphere_rag.infrastructure.knowledge_base_repository import PostgresKnowledgeBaseRepository
 from knowsphere_rag.infrastructure.retrieval_repository import PostgresRetrievalRepository
 
 
-async def test_retrieval_repository_filters_active_knowledge_base_index_and_metadata() -> None:
+async def test_haystack_retriever_filters_active_document_version_and_metadata() -> None:
     settings = load_settings()
     kb_id = new_prefixed_ulid("kb_")
     document_id = new_prefixed_ulid("doc_")
-    chunk_id = new_prefixed_ulid("chunk_")
+    active_chunk_id = new_prefixed_ulid("chunk_")
+    inactive_chunk_id = new_prefixed_ulid("chunk_")
     profile = RagProfileReference(DEFAULT_RAG_PROFILE_ID, DEFAULT_RAG_PROFILE_VERSION)
     knowledge_base = KnowledgeBase(
         knowledge_base_id=kb_id,
-        name=f"检索仓储集成测试-{new_prefixed_ulid('test_')}",
+        name=f"检索集成测试-{new_prefixed_ulid('test_')}",
         description=None,
         status="enabled",
         default_rag_profile=profile,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
     )
-    kb_repository = PostgresKnowledgeBaseRepository(settings.database)
+    store = create_haystack_document_store(settings.database)
     try:
-        await kb_repository.create(knowledge_base)
+        await PostgresKnowledgeBaseRepository(settings.database).create(knowledge_base)
         connection = await asyncpg.connect(settings.database.asyncpg_url())
         try:
-            vector = "[1," + ",".join("0" for _ in range(1023)) + "]"
             await connection.execute(
                 """
                 INSERT INTO rag.document (
@@ -50,43 +53,70 @@ async def test_retrieval_repository_filters_active_knowledge_base_index_and_meta
                 """,
                 document_id, kb_id, profile.profile_id, profile.version,
             )
-            await connection.execute(
-                """
-                INSERT INTO rag.document_index_version (
-                    document_id, version, rag_profile_id, rag_profile_version, content_hash, status,
-                    chunk_count, knowledge_base_index_version
-                ) VALUES ($1, 1, $2, $3, repeat('a', 64), 'indexed', 1, 1)
-                """,
-                document_id, profile.profile_id, profile.version,
-            )
-            await connection.execute(
-                """
-                INSERT INTO rag.chunk (
-                    chunk_id, document_id, document_index_version, ordinal, content, metadata, embedding
-                ) VALUES ($1, $2, 1, 0, '仅用于集成测试的内容', '{"city":"A"}'::jsonb, $3::vector)
-                """,
-                chunk_id, document_id, vector,
-            )
+            for version in (1, 2):
+                await connection.execute(
+                    """
+                    INSERT INTO rag.document_index_version (
+                        document_id, version, rag_profile_id, rag_profile_version, content_hash, status,
+                        chunk_count, knowledge_base_index_version
+                    ) VALUES ($1, $2, $3, $4, repeat('a', 64), 'indexed', 1, 1)
+                    """,
+                    document_id, version, profile.profile_id, profile.version,
+                )
         finally:
             await connection.close()
 
-        repository = PostgresRetrievalRepository(settings.database)
-        indexes = await repository.active_indexes([kb_id])
-        results = await repository.search(
-            indexes=indexes,
-            query_vector=[1.0] + [0.0] * 1023,
-            metadata_filter={"city": "A"},
-            limit=5,
+        vector = [1.0] + [0.0] * 1023
+        await DocumentWriter(store).run_async(
+            documents=[
+                Document(
+                    id=active_chunk_id,
+                    content="活动版本",
+                    embedding=vector,
+                    meta={
+                        "knowledge_base_id": kb_id,
+                        "knowledge_base_index_version": 1,
+                        "document_id": document_id,
+                        "document_index_version": 1,
+                        "document_version_key": f"{document_id}:1",
+                        "city": "A",
+                    },
+                ),
+                Document(
+                    id=inactive_chunk_id,
+                    content="未活动版本",
+                    embedding=vector,
+                    meta={
+                        "knowledge_base_id": kb_id,
+                        "knowledge_base_index_version": 1,
+                        "document_id": document_id,
+                        "document_index_version": 2,
+                        "document_version_key": f"{document_id}:2",
+                        "city": "A",
+                    },
+                ),
+            ]
         )
-        excluded = await repository.search(
-            indexes=indexes,
-            query_vector=[1.0] + [0.0] * 1023,
-            metadata_filter={"city": "B"},
-            limit=5,
+        indexes = await PostgresRetrievalRepository(settings.database).active_indexes([kb_id])
+        assert indexes[0].active_document_version_keys == (f"{document_id}:1",)
+        filters = {
+            "operator": "AND",
+            "conditions": [
+                {"field": "meta.knowledge_base_id", "operator": "==", "value": kb_id},
+                {
+                    "field": "meta.document_version_key",
+                    "operator": "==",
+                    "value": indexes[0].active_document_version_keys[0],
+                },
+                {"field": "meta.city", "operator": "==", "value": "A"},
+            ],
+        }
+        result = await PgvectorEmbeddingRetriever(document_store=store).run_async(
+            query_embedding=vector, filters=filters, top_k=5
         )
-        assert [item.chunk_id for item in results] == [chunk_id]
-        assert excluded == []
+        assert [document.id for document in result["documents"]] == [active_chunk_id]
     finally:
+        await store.delete_documents_async([active_chunk_id, inactive_chunk_id])
         connection = await asyncpg.connect(settings.database.asyncpg_url())
         try:
             await connection.execute("DELETE FROM rag.knowledge_base WHERE knowledge_base_id = $1", kb_id)

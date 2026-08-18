@@ -10,6 +10,9 @@ dependencies = [
   "fastapi>=0.115,<0.126",
   "haystack-ai>=2.9,<3",
   "httpx>=0.28,<1",
+  "markdown-it-py>=3,<5",
+  "mdit-plain>=1,<2",
+  "pgvector-haystack>=6.5,<7",
   "psycopg[binary]>=3.2,<4",
   "pypdf>=6.14.2",
   "python-docx>=1.2.0",
@@ -36,6 +39,9 @@ packages = ["src/knowsphere_rag"]
 addopts = "-ra"
 testpaths = ["tests"]
 asyncio_mode = "auto"
+markers = [
+  "real_models: requires explicitly configured local Embedding, Reranker, and Chat services",
+]
 
 [tool.ruff]
 line-length = 100

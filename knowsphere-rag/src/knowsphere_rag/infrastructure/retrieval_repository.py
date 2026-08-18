@@ -28,7 +28,17 @@ class PostgresRetrievalRepository:
                 SELECT index_version.knowledge_base_id, index_version.version,
                        index_version.embedding_model_alias, index_version.embedding_dimension,
                        index_version.rag_profile_id, index_version.rag_profile_version,
-                       profile.retrieval_config, profile.generation_config
+                       profile.retrieval_config, profile.generation_config,
+                       COALESCE((
+                           SELECT jsonb_agg(document.document_id || ':' || document.active_index_version)
+                           FROM rag.document document
+                           JOIN rag.document_index_version document_index
+                             ON document_index.document_id = document.document_id
+                            AND document_index.version = document.active_index_version
+                           WHERE document.knowledge_base_id = index_version.knowledge_base_id
+                             AND document.status = 'indexed'
+                             AND document_index.knowledge_base_index_version = index_version.version
+                       ), '[]'::jsonb) AS active_document_version_keys
                 FROM rag.knowledge_base_index_version index_version
                 JOIN rag.knowledge_base kb ON kb.knowledge_base_id = index_version.knowledge_base_id
                 JOIN rag.rag_profile profile
@@ -51,55 +61,9 @@ class PostgresRetrievalRepository:
                 rag_profile_version=row["rag_profile_version"],
                 retrieval_config=_json_object(row["retrieval_config"]),
                 generation_config=_json_object(row["generation_config"]),
-            )
-            for row in rows
-        ]
-
-    async def search(
-        self,
-        *,
-        indexes: list[ActiveKnowledgeBaseIndex],
-        query_vector: list[float],
-        metadata_filter: dict[str, Any],
-        limit: int,
-    ) -> list[RetrievalCandidate]:
-        index_versions = {index.knowledge_base_id: index.index_version for index in indexes}
-        configured_dimension = indexes[0].embedding_dimension
-        if configured_dimension is None:
-            raise ValueError("活动知识库索引未声明 Embedding 维度")
-        dimension = int(configured_dimension)
-        async with self._connection() as connection:
-            rows = await connection.fetch(
-                f"""
-                SELECT chunk.chunk_id, chunk.document_id, chunk.content, chunk.metadata,
-                       1 - (chunk.embedding::vector({dimension}) <=> $1::vector({dimension})) AS vector_score
-                FROM rag.chunk chunk
-                JOIN rag.document_index_version document_index
-                  ON document_index.document_id = chunk.document_id
-                 AND document_index.version = chunk.document_index_version
-                JOIN rag.document document ON document.document_id = chunk.document_id
-                JOIN rag.knowledge_base kb ON kb.knowledge_base_id = document.knowledge_base_id
-                WHERE document.knowledge_base_id = ANY($2::varchar[])
-                  AND document.active_index_version = document_index.version
-                  AND document_index.knowledge_base_index_version = kb.active_index_version
-                  AND chunk.embedding IS NOT NULL
-                  AND vector_dims(chunk.embedding) = {dimension}
-                  AND chunk.metadata @> $3::jsonb
-                ORDER BY chunk.embedding::vector({dimension}) <=> $1::vector({dimension})
-                LIMIT $4
-                """,
-                _vector_literal(query_vector),
-                list(index_versions),
-                json.dumps(metadata_filter),
-                limit,
-            )
-        return [
-            RetrievalCandidate(
-                chunk_id=row["chunk_id"],
-                document_id=row["document_id"],
-                content=row["content"],
-                metadata=_json_object(row["metadata"]),
-                vector_score=float(row["vector_score"]),
+                active_document_version_keys=tuple(
+                    _json_list(row["active_document_version_keys"])
+                ),
             )
             for row in rows
         ]
@@ -153,13 +117,17 @@ class PostgresRetrievalRepository:
             await connection.close()
 
 
-def _vector_literal(vector: list[float]) -> str:
-    return "[" + ",".join(str(value) for value in vector) + "]"
-
-
 def _json_object(value: Any) -> dict[str, Any]:
     if isinstance(value, str):
         value = json.loads(value)
     if not isinstance(value, dict):
         raise ValueError("数据库 JSONB 字段必须为对象")
+    return value
+
+
+def _json_list(value: Any) -> list[str]:
+    if isinstance(value, str):
+        value = json.loads(value)
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ValueError("数据库 JSONB 字段必须为字符串数组")
     return value

@@ -16,6 +16,7 @@ class ActiveKnowledgeBaseIndex:
     rag_profile_version: int
     retrieval_config: dict[str, Any]
     generation_config: dict[str, Any]
+    active_document_version_keys: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -35,3 +36,4 @@ class RetrievalResult:
     reranker_degraded: bool
     debug: dict[str, Any] | None
     context_max_tokens: int = 6000
+    original_query: str = ""

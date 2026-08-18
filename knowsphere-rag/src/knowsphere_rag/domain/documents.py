@@ -45,17 +45,6 @@ class IndexJob:
 
 
 @dataclass(frozen=True)
-class Chunk:
-    chunk_id: str
-    document_id: str
-    document_index_version: int
-    ordinal: int
-    content: str
-    metadata: dict[str, Any]
-    embedding: list[float]
-
-
-@dataclass(frozen=True)
 class ClaimedIndexJob:
     job: IndexJob
     document: Document

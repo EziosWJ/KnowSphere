@@ -59,10 +59,12 @@ class DocumentService:
         storage: LocalDocumentStorage,
         *,
         max_upload_bytes: int,
+        chunk_store: ChunkStore | None = None,
     ) -> None:
         self._repository = repository
         self._storage = storage
         self._max_upload_bytes = max_upload_bytes
+        self._chunk_store = chunk_store
 
     async def submit(
         self,
@@ -139,11 +141,27 @@ class DocumentService:
         document = await self._repository.delete_document(knowledge_base_id, document_id)
         if document is None:
             raise DocumentNotFoundError
+        if self._chunk_store is not None:
+            chunks = await self._chunk_store.filter_documents_async(
+                filters={
+                    "field": "meta.document_id",
+                    "operator": "==",
+                    "value": document_id,
+                }
+            )
+            if chunks:
+                await self._chunk_store.delete_documents_async([chunk.id for chunk in chunks])
         self._storage.delete(document.storage_path)
 
 
 class DocumentNotFoundError(Exception):
     pass
+
+
+class ChunkStore(Protocol):
+    async def filter_documents_async(self, *, filters: dict[str, Any]) -> list[Any]: ...
+
+    async def delete_documents_async(self, document_ids: list[str]) -> None: ...
 
 
 def _media_type_for(filename: str) -> str:

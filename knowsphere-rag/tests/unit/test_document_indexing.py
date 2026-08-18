@@ -5,6 +5,14 @@ from pathlib import Path
 
 import httpx
 import pytest
+from haystack import Document as HaystackDocument
+from haystack.components.converters import (
+    DOCXToDocument,
+    MarkdownToDocument,
+    PyPDFToDocument,
+    TextFileToDocument,
+)
+from haystack.components.routers import FileTypeRouter
 
 from knowsphere_rag.application.documents import DocumentService, UnsupportedDocumentError
 from knowsphere_rag.application.indexing_worker import DocumentIndexWorker
@@ -24,7 +32,8 @@ from knowsphere_rag.domain.knowledge_base import (
 from knowsphere_rag.infrastructure.document_storage import LocalDocumentStorage
 from knowsphere_rag.bootstrap.config import SecuritySettings, Settings
 from knowsphere_rag.main import create_app
-from knowsphere_rag.pipelines.document_parser import HaystackDocumentParser, TokenChunker
+from knowsphere_rag.pipelines.components import TokenWindowSplitter
+from knowsphere_rag.pipelines.factory import SUPPORTED_MIME_TYPES
 
 
 PROFILE = RagProfileReference(DEFAULT_RAG_PROFILE_ID, DEFAULT_RAG_PROFILE_VERSION)
@@ -168,21 +177,19 @@ def test_haystack_parser_reads_all_supported_fixture_types(filename: str) -> Non
         ".pdf": "application/pdf",
     }[path.suffix]
 
-    content = HaystackDocumentParser().extract(str(path), media_type)
-    chunks = TokenChunker().split(content, chunk_size=8, chunk_overlap=2)
+    routed = FileTypeRouter(SUPPORTED_MIME_TYPES, raise_on_failure=True).run(sources=[path])
+    converter = {
+        ".txt": TextFileToDocument(),
+        ".md": MarkdownToDocument(),
+        ".docx": DOCXToDocument(),
+        ".pdf": PyPDFToDocument(),
+    }[path.suffix]
+    documents = converter.run(sources=routed[media_type])["documents"]
+    content = "\n\n".join(document.content or "" for document in documents)
+    chunks = TokenWindowSplitter(8, 2)(content)
 
     assert "Knowledge test document" in content
     assert len(chunks) >= 2
-
-
-class _Parser:
-    def extract(self, storage_path: str, media_type: str) -> str:
-        return "one two three four"
-
-
-class _Embedding:
-    async def embed(self, texts: list[str]) -> list[list[float]]:
-        return [[float(index), 1.0] for index, _ in enumerate(texts)]
 
 
 class _WorkerRepository:
@@ -195,11 +202,43 @@ class _WorkerRepository:
         result, self.claimed = self.claimed, None  # type: ignore[assignment]
         return result
 
-    async def complete_job(self, claimed: ClaimedIndexJob, chunks: list) -> None:
-        self.completed = chunks
+    async def complete_job(self, claimed: ClaimedIndexJob, chunk_count: int) -> None:
+        self.completed = chunk_count
 
     async def fail_job(self, claimed: ClaimedIndexJob, error_code: str) -> None:
         self.failed.append(error_code)
+
+
+class _IndexPipeline:
+    def __init__(self) -> None:
+        self.data = None
+
+    async def run_async(self, *, data, include_outputs_from):
+        self.data = data
+        return {"writer": {"documents_written": 2}}
+
+
+class _Store:
+    def __init__(self, documents=None) -> None:
+        self.documents = documents or []
+        self.filters = []
+        self.deleted = []
+
+    async def filter_documents_async(self, *, filters):
+        self.filters.append(filters)
+        return self.documents
+
+    async def delete_documents_async(self, document_ids):
+        self.deleted.extend(document_ids)
+
+
+class _IndexPipelines:
+    def __init__(self) -> None:
+        self.pipeline = _IndexPipeline()
+        self.document_store = _Store()
+
+    def indexing_pipeline(self, profile_id, profile_version, index_config):
+        return self.pipeline
 
 
 async def test_worker_claims_and_completes_durable_job() -> None:
@@ -215,9 +254,37 @@ async def test_worker_claims_and_completes_durable_job() -> None:
         index_version=version, index_config={"chunk_size": 3, "chunk_overlap": 1},
     )
     repository = _WorkerRepository(claimed)
-    worker = DocumentIndexWorker(repository, _Embedding(), parser=_Parser())  # type: ignore[arg-type]
+    pipelines = _IndexPipelines()
+    worker = DocumentIndexWorker(repository, pipelines)  # type: ignore[arg-type]
 
     assert await worker.run_once()
-    assert [chunk.ordinal for chunk in repository.completed] == [0, 1]
-    assert all(chunk.chunk_id.startswith("chunk_") for chunk in repository.completed)
+    assert repository.completed == 2
+    assert pipelines.pipeline.data["metadata"]["document_id"] == "doc_test"
     assert not await worker.run_once()
+
+
+async def test_worker_cleans_partial_haystack_documents_after_failure() -> None:
+    now = datetime.now(UTC)
+    document = Document(
+        document_id="doc_failed", knowledge_base_id="kb_test", filename="guide.txt", media_type="text/plain",
+        content_hash="b" * 64, storage_path="missing", rag_profile=PROFILE, status="queued",
+        active_index_version=None, metadata={}, created_at=now, updated_at=now,
+    )
+    claimed = ClaimedIndexJob(
+        job=IndexJob("job_failed", "doc_failed", 2, "running"), document=document,
+        index_version=DocumentIndexVersion("doc_failed", 2, PROFILE, "b" * 64, "queued", None),
+        index_config={},
+    )
+    repository = _WorkerRepository(claimed)
+    pipelines = _IndexPipelines()
+    pipelines.document_store = _Store([HaystackDocument(id="chunk_partial", content="partial")])
+
+    async def fail(**kwargs):
+        raise RuntimeError("embedding offline")
+
+    pipelines.pipeline.run_async = fail
+    worker = DocumentIndexWorker(repository, pipelines)  # type: ignore[arg-type]
+
+    assert await worker.run_once()
+    assert repository.failed == ["EMBEDDING_FAILED"]
+    assert pipelines.document_store.deleted == ["chunk_partial"]

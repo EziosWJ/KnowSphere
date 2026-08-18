@@ -9,7 +9,6 @@ from typing import Any
 import asyncpg
 
 from knowsphere_rag.domain.documents import (
-    Chunk,
     ClaimedIndexJob,
     Document,
     DocumentIndexVersion,
@@ -240,43 +239,18 @@ class PostgresDocumentRepository:
             index_config=_json_object(row["index_config"]),
         )
 
-    async def complete_job(self, claimed: ClaimedIndexJob, chunks: list[Chunk]) -> None:
+    async def complete_job(self, claimed: ClaimedIndexJob, chunk_count: int) -> None:
         async with self._connection() as connection:
             async with connection.transaction():
-                expected_dimension = await connection.fetchval(
-                    """
-                    SELECT index_version.embedding_dimension
-                    FROM rag.document_index_version document_index
-                    JOIN rag.document document ON document.document_id = document_index.document_id
-                    JOIN rag.knowledge_base_index_version index_version
-                      ON index_version.knowledge_base_id = document.knowledge_base_id
-                     AND index_version.version = document_index.knowledge_base_index_version
-                    WHERE document_index.document_id = $1 AND document_index.version = $2
-                    """,
-                    claimed.document.document_id,
-                    claimed.index_version.version,
-                )
-                if expected_dimension is None or any(
-                    len(chunk.embedding) != expected_dimension for chunk in chunks
-                ):
-                    raise ValueError("Embedding 维度与知识库活动索引不一致")
-                for chunk in chunks:
-                    await connection.execute(
-                        """
-                        INSERT INTO rag.chunk (
-                            chunk_id, document_id, document_index_version, ordinal, content, metadata, embedding
-                        ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::vector)
-                        """,
-                        chunk.chunk_id, chunk.document_id, chunk.document_index_version, chunk.ordinal,
-                        chunk.content, json.dumps(chunk.metadata), _vector_literal(chunk.embedding),
-                    )
+                if chunk_count < 1:
+                    raise ValueError("chunk_count 必须大于 0")
                 await connection.execute(
                     """
                     UPDATE rag.document_index_version
                     SET status = 'indexed', chunk_count = $3
                     WHERE document_id = $1 AND version = $2
                     """,
-                    claimed.document.document_id, claimed.index_version.version, len(chunks),
+                    claimed.document.document_id, claimed.index_version.version, chunk_count,
                 )
                 await connection.execute(
                     """
@@ -428,10 +402,6 @@ def _to_document(row: Any) -> Document:
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )
-
-
-def _vector_literal(vector: list[float]) -> str:
-    return "[" + ",".join(str(value) for value in vector) + "]"
 
 
 def _json_object(value: Any) -> dict[str, Any]:
