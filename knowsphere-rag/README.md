@@ -28,15 +28,31 @@ make rag
 
 ## 文档索引
 
+索引与问答全流程由 Haystack `AsyncPipeline` 编排。文档索引使用官方转换器、`DocumentSplitter`、`OpenAIDocumentEmbedder` 和 `DocumentWriter`；检索使用 `OpenAITextEmbedder` 与官方 `PgvectorEmbeddingRetriever`；回答生成使用 `ChatPromptBuilder` 与 `OpenAIChatGenerator`。本地 Reranker 仍使用 vLLM/llama.cpp 兼容的 `/v1/rerank` 契约。
+
+从旧 `rag.chunk` 升级且已有索引数据时，先执行 `uv run alembic upgrade 20260812_0007`，用新 Pipeline 全量重索引并验收，再执行 `uv run alembic upgrade head`。删除旧表的 migration 会在发现残留数据时中止，防止静默丢失索引。
+
 `POST /v1/knowledge-bases/{knowledge_base_id}/documents` 接受 `multipart/form-data` 的 `file` 与可选 JSON 字段 `metadata`。支持 PDF、DOCX、TXT、Markdown；服务计算 SHA-256，使用 `Idempotency-Key` 处理重试，并先创建 `rag.index_job`，不在 API 请求中同步索引。
 
-`POST /v1/knowledge-bases/{knowledge_base_id}/documents/{document_id}/reindex` 会为同一文档创建新索引版本；旧活动版本在新版本成功前继续可用。`DELETE` 同路径会在一个数据库事务中删除文档、分块与向量，提交后尽力清理本地副本。
+`POST /v1/knowledge-bases/{knowledge_base_id}/documents/{document_id}/reindex` 会为同一文档创建新索引版本；旧活动版本在新版本成功前继续可用。`DELETE` 同路径会删除 KnowSphere 文档元数据，并按 `document_id` 清理 Haystack Document Store 中的 Chunk 与向量，最后清理本地副本。
 
 Worker 为独立的单进程轮询器，默认不随 Compose 启动，避免在未配置 Embedding 服务时产生失败任务。完成 Embedding 配置后启动：
 
 在 `deploy/.env.local` 填写 `RAG_EMBEDDING_BASE_URL`、`RAG_EMBEDDING_MODEL` 和 `RAG_EMBEDDING_API_KEY` 后执行 `make rag-worker`。任一项缺失时命令会失败，绝不使用隐式 Mock 启动。
 
 API 与 Worker 共享 `knowsphere_rag_documents` 卷；索引任务、文档副本与向量均不进入 Go 的 Schema。
+
+### 本地 Reranker
+
+默认运行时是 vLLM，模型建议使用 `BAAI/bge-reranker-v2-m3`；服务需提供 `POST /v1/rerank`。在 `deploy/.env.local` 配置：
+
+```dotenv
+RAG_RERANKER_BASE_URL=http://127.0.0.1:8001
+RAG_RERANKER_MODEL=BAAI/bge-reranker-v2-m3
+RAG_RERANKER_HEALTH_URL=http://127.0.0.1:8001/health
+```
+
+llama.cpp 可作为低资源替代，只要使用 reranking 模式启动并暴露同一 `/v1/rerank` 契约；KnowSphere 无需切换代码。`BASE_URL` 可写服务根地址或以 `/v1` 结尾的地址。
 
 ## 验证
 
@@ -46,3 +62,11 @@ make rag-integration
 ```
 
 第二条命令只连接 `127.0.0.1:15432/knowsphere_test` 的隔离 pgvector 数据库，并在测试前显式执行 RAG migration；测试代码拒绝任何开发库连接。
+
+双行业固定夹具默认使用 Mock 模型跑过同一套索引、检索、重排和回答 Pipeline。配置完整的受控环境可额外执行真实模型检查：
+
+```zsh
+make rag-real-models
+```
+
+未显式设置开关时不会调用真实模型；设置开关但 Embedding、Reranker 或 Chat 配置缺失时会直接失败，不会以 Mock 冒充通过。

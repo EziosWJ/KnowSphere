@@ -4,6 +4,8 @@
 
 Accepted（2026-08-03）
 
+Haystack 的核心编排、标准 pgvector 集成与模型组件边界由 [ADR-0008](0008-haystack-core-rag-pipelines.md) 细化；相关内容冲突时以 ADR-0008 为准。
+
 ## Context
 
 知域需要面向不同政务及行业窗口场景提供知识问答能力。行业差异必须由知识库、Metadata、Prompt 和 RAG Profile 表达，核心执行代码不能包含行业分支。
