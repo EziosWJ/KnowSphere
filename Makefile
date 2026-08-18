@@ -7,7 +7,7 @@ TEST_COMPOSE := docker compose --project-name knowsphere-test --env-file $(ENV_F
 
 .DEFAULT_GOAL := help
 
-.PHONY: help init-env sync-env sync-test-env dev-deps dev-down migrate stack logs api rag web rag-worker test-db test-db-down test-db-reset rag-integration verify
+.PHONY: help init-env sync-env sync-test-env dev-deps dev-down migrate stack logs api rag web rag-worker rag-real-models test-db test-db-down test-db-reset rag-integration verify
 
 help: ## 显示本地开发命令
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "%-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -54,6 +54,9 @@ rag-worker: ## 启动真实 Embedding 配置下的 RAG Worker
 	@test -f "$(ENV_FILE)" || { echo "缺少 $(ENV_FILE)，请先执行 make init-env"; exit 1; }
 	@$(DEPLOY_DIR)/scripts/require-embedding-config.sh "$(ENV_FILE)"
 	@$(DEV_COMPOSE) --profile indexing up -d --build --wait rag-worker
+
+rag-real-models: sync-env ## 显式运行本地真实模型的受控 RAG 检查
+	@set -a; . "$(DEPLOY_DIR)/.runtime/native.env"; set +a; cd knowsphere-rag && RUN_RAG_REAL_MODEL_TESTS=1 HAYSTACK_TELEMETRY_ENABLED=false UV_CACHE_DIR="$${UV_CACHE_DIR:-/tmp/uv-cache}" uv run pytest -m real_models
 
 # 测试数据库与集成测试命令由 Issue #14 在此处维护；不得复用开发库或数据卷。
 test-db: ## 启动隔离 pgvector 测试库（15432）
