@@ -48,7 +48,7 @@ rag: sync-env ## 原生启动 RAG API（自动重载）
 	@set -a; . "$(DEPLOY_DIR)/.runtime/native.env"; set +a; cd knowsphere-rag && uv run python -m knowsphere_rag
 
 web: sync-env ## 原生启动前端，并将 /api 代理至 Go API
-	@set -a; . "$(DEPLOY_DIR)/.runtime/native.env"; set +a; cd react-admin && pnpm dev -- --port "$$WEB_PORT"
+	@set -a; . "$(DEPLOY_DIR)/.runtime/native.env"; set +a; cd react-admin && npm run dev -- --port "$$WEB_PORT"
 
 rag-worker: ## 启动真实 Embedding 配置下的 RAG Worker
 	@test -f "$(ENV_FILE)" || { echo "缺少 $(ENV_FILE)，请先执行 make init-env"; exit 1; }
