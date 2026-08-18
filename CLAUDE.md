@@ -23,13 +23,31 @@ project/
 
 ## 上下文管理规则
 
-**避免全量读取脚手架项目，按需读取：**
+**先恢复工作状态，再按需读取；以仓库和 tracker 中可验证的产物为准：**
 
-1. **不要递归列出** `react-admin/` 或 `base-go-api/` 全部文件
-2. **先读 task 文件**（`task/`）了解当前任务范围，再针对性读源码
-3. **用 Explore agent 搜索**，而不是直接 Read 整个目录
-4. **一次只读一个子模块**（如 `src/components/UserTable.tsx`），不要批量读整个目录
-5. **需要架构参考时**，只读 `docs/` 或 `experience/` 下的摘要文件
+1. 每次开始先读取根目录 `AGENTS.md`、`CLAUDE.md` 和贡献指南，运行 `git status --short --branch`，再检查 `CONTEXT.md`/`CONTEXT-MAP.md`、相关 ADR、`docs/agents/` 配置，以及当前 feature 已有的 spec、tickets 和 agent 回报。
+2. **不要递归列出** `react-admin/` 或 `base-go-api/` 全部文件；先根据上下文和 ticket 确定写入范围。
+3. **用 Explore agent 搜索**，而不是直接 Read 整个目录；事实优先通过文件、Issue、diff 和测试输出确认。
+4. **一次只读一个子模块**（如 `src/components/UserTable.tsx`），不要批量读整个目录。
+5. **需要架构参考时**，只读 `docs/` 或 `experience/` 下与当前决策相关的摘要文件。
+6. 新任务以 GitHub Issue 中的 spec 和 tickets 为权威。
+
+## 非平凡变更的开发流程
+
+非平凡变更包括新功能、跨模块修改、API 或数据库契约变化、架构决策、较大重构、性能或安全修复。简单文档修正、格式化、锁文件同步、已明确原因的单点机械修复和只读检查可以沿用轻量流程，但仍须保护工作区并完成必要验证。
+
+非平凡变更默认先由用户显式调用 `$orchestrate-development`，并依次经过以下闸门：
+
+1. **建立状态**：确认项目、feature slug、基线、已有上下文/ADR/spec/tickets、未提交改动和约束。
+2. **检查依赖**：验证 `setup-matt-pocock-skills`、`grill-with-docs`、`to-spec`、`to-tickets` 可被当前 agent 发现；缺失时只给出安装命令，不自动安装。
+3. **验证项目设置**：检查 issue tracker、triage labels 和 domain docs 配置。只有配置缺失或失效时才请求用户执行 `$setup-matt-pocock-skills`；有效配置直接复用。
+4. **对齐并记录**：默认使用 `$grill-with-docs`。如果用户明确选择 `$grill-me` 或 `$grilling`，它们只完成访谈；之后必须使用 `$domain-modeling` 或等价流程更新并验证 `CONTEXT.md`/相关 ADR，不能直接进入 spec。
+5. **生成 spec**：请求用户执行 `$to-spec`，确认用户故事、实现边界、测试 seam 和 out-of-scope 已落盘。
+6. **拆解 tickets**：请求用户执行 `$to-tickets`，确认每个 ticket 有稳定标识、验收标准、验证命令、写入范围和 blocker。
+7. **开始闸门**：上下文、ADR、spec 和 tickets 均可追溯后，明确告知执行模式、并行批次和验证命令，并等待用户明确同意开始实施。闸门前不得修改业务代码。
+8. **执行与收尾**：默认按 blocker 并行分派 subagent；只有用户明确选择 `$implement` 才走 implement 分支。完成后运行约定的测试/检查，复核 diff、文档和 ticket 状态。
+
+已有产物只有在实际文件、Issue、diff 和测试证据验证通过后才能复用；不能仅凭对话中的完成声明跳过阶段。生产故障或安全问题可先做最小范围紧急修复，但必须记录绕过原因、保留验证证据，并事后补齐 spec/ticket 及必要的上下文记录。提交、push 和开 PR 均需另行获得用户授权。
 
 ## 工作模式
 
