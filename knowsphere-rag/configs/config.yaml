@@ -25,3 +25,6 @@ indexing:
   storage_dir: /var/lib/knowsphere-rag/documents
   max_upload_bytes: 20971520
   worker_poll_seconds: 1
+  worker_lease_seconds: 60
+  worker_lease_renew_interval_seconds: 20
+  worker_max_attempts: 3

@@ -7,7 +7,7 @@ TEST_COMPOSE := docker compose --project-name knowsphere-test --env-file $(ENV_F
 
 .DEFAULT_GOAL := help
 
-.PHONY: help init-env sync-env sync-test-env dev-deps dev-down migrate stack logs api rag web rag-worker rag-real-models test-db test-db-down test-db-reset rag-integration verify
+.PHONY: help init-env sync-env sync-test-env dev-deps dev-down migrate stack logs api rag web rag-worker rag-real-models rag-real-models-reset test-db test-db-down test-db-reset rag-integration e2e e2e-reset verify
 
 help: ## 显示本地开发命令
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "%-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -55,8 +55,12 @@ rag-worker: ## 启动真实 Embedding 配置下的 RAG Worker
 	@$(DEPLOY_DIR)/scripts/require-embedding-config.sh "$(ENV_FILE)"
 	@$(DEV_COMPOSE) --profile indexing up -d --build --wait rag-worker
 
-rag-real-models: sync-env ## 显式运行本地真实模型的受控 RAG 检查
-	@set -a; . "$(DEPLOY_DIR)/.runtime/native.env"; set +a; cd knowsphere-rag && RUN_RAG_REAL_MODEL_TESTS=1 HAYSTACK_TELEMETRY_ENABLED=false UV_CACHE_DIR="$${UV_CACHE_DIR:-/tmp/uv-cache}" uv run pytest -m real_models
+rag-real-models: ## 显式运行隔离的真实 Embedding/Reranker/Chat 产品闭环
+	@RUN_RAG_REAL_MODEL_TESTS=1 ENV_FILE="$(ENV_FILE)" sh $(DEPLOY_DIR)/real-models/run.sh
+
+rag-real-models-reset: ## 显式清空 T10 真实模型验收的隔离容器、数据卷和网络
+	@test -f "$(ENV_FILE)" || { echo "缺少 $(ENV_FILE)，请先执行 make init-env"; exit 1; }
+	@docker compose --project-name knowsphere-real-models --env-file $(ENV_FILE) --env-file deploy/env/real-models.env -f $(DEPLOY_DIR)/compose.real-models.yaml down --volumes
 
 # 测试数据库与集成测试命令由 Issue #14 在此处维护；不得复用开发库或数据卷。
 test-db: ## 启动隔离 pgvector 测试库（15432）
@@ -75,10 +79,19 @@ test-db-reset: ## 显式删除并重建隔离测试库；绝不影响开发库
 rag-integration: test-db sync-test-env ## 显式迁移并运行隔离 RAG pgvector 集成测试
 	@set -a; . "$(DEPLOY_DIR)/.runtime/test.env"; set +a; cd knowsphere-rag && HAYSTACK_TELEMETRY_ENABLED=false UV_CACHE_DIR="$${UV_CACHE_DIR:-/tmp/uv-cache}" uv run alembic upgrade head && HAYSTACK_TELEMETRY_ENABLED=false UV_CACHE_DIR="$${UV_CACHE_DIR:-/tmp/uv-cache}" uv run pytest tests/integration
 
-verify: ## 验证 Compose、Go 与 RAG（不要求真实模型服务）
+e2e: ## 运行真实 HTTP + Mock 模型的隔离跨服务验收
+	@$(DEPLOY_DIR)/e2e/run.sh
+
+e2e-reset: ## 显式清空 T9 E2E 容器、数据卷和网络（绝不影响开发/普通测试卷）
+	@test -f "$(ENV_FILE)" || { echo "缺少 $(ENV_FILE)，请先执行 make init-env"; exit 1; }
+	@docker compose --project-name knowsphere-e2e --env-file $(ENV_FILE) --env-file deploy/env/e2e.env -f $(DEPLOY_DIR)/compose.e2e.yaml down --volumes
+
+verify: ## 验证 Compose、Go、RAG、契约与跨服务 Mock E2E（不要求真实模型服务）
 	@test -f "$(ENV_FILE)" || { echo "缺少 $(ENV_FILE)，请先执行 make init-env"; exit 1; }
 	@$(DEV_COMPOSE) config --quiet
 	@$(TEST_COMPOSE) config --quiet
+	@docker compose --project-name knowsphere-e2e --env-file $(ENV_FILE) --env-file deploy/env/e2e.env -f $(DEPLOY_DIR)/compose.e2e.yaml config --quiet
 	@cd base-go-api && go test ./... && go test -tags=integration ./integration
 	@cd knowsphere-rag && HAYSTACK_TELEMETRY_ENABLED=false UV_CACHE_DIR="$${UV_CACHE_DIR:-/tmp/uv-cache}" uv run pytest tests/unit
 	@$(MAKE) rag-integration
+	@$(MAKE) e2e

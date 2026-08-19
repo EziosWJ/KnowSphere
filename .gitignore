@@ -3,3 +3,7 @@ tmp/*
 # 本地统一运行入口的唯一可编辑配置与派生环境。
 /deploy/.env.local
 /deploy/.runtime/
+
+# Python 测试和 Mock 服务运行缓存。
+__pycache__/
+*.py[cod]

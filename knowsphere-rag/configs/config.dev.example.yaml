@@ -10,3 +10,8 @@ security:
 #   embedding:
 #     health_url: http://host.docker.internal:8001/health
 
+# Worker 任务租约与崩溃恢复配置。
+# indexing:
+#   worker_lease_seconds: 60
+#   worker_lease_renew_interval_seconds: 20
+#   worker_max_attempts: 3

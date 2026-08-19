@@ -53,6 +53,19 @@ trap 'rm -f "$temporary_file"' EXIT HUP INT TERM
   printf 'APP_DATABASE__PASSWORD=%s\n' "$postgres_password"
   printf 'APP_JWT__SECRET=%s\n' "$jwt_secret"
   printf 'APP_HTTP__ADDRESS=:%s\n' "$api_port"
+  printf 'APP_RAG__BASE_URL=http://127.0.0.1:%s\n' "$rag_port"
+  printf 'APP_RAG__API_KEY=%s\n' "$rag_api_key"
+  for mapping in \
+    RAG_RECONCILIATION_INTERVAL:APP_RAG__RECONCILIATION__INTERVAL \
+    RAG_RECONCILIATION_BATCH_SIZE:APP_RAG__RECONCILIATION__BATCH_SIZE \
+    RAG_RECONCILIATION_TIMEOUT:APP_RAG__RECONCILIATION__TIMEOUT \
+    RAG_RECONCILIATION_BACKOFF:APP_RAG__RECONCILIATION__BACKOFF \
+    RAG_RECONCILIATION_CONCURRENCY:APP_RAG__RECONCILIATION__CONCURRENCY; do
+    source_name=${mapping%%:*}
+    target_name=${mapping#*:}
+    value=$(read_value "$source_name")
+    [ -n "$value" ] && printf '%s=%s\n' "$target_name" "$value"
+  done
   printf 'WEB_PORT=%s\n' "$web_port"
   printf 'VITE_API_PROXY_TARGET=http://127.0.0.1:%s\n' "$api_port"
   printf '%s\n' 'RAG_SERVICE__HOST=0.0.0.0'
@@ -60,6 +73,8 @@ trap 'rm -f "$temporary_file"' EXIT HUP INT TERM
   printf 'RAG_DATABASE__URL=postgresql://127.0.0.1:%s/%s?sslmode=disable\n' "$postgres_host_port" "$postgres_db"
   printf 'RAG_DATABASE__USERNAME=%s\n' "$postgres_user"
   printf 'RAG_DATABASE__PASSWORD=%s\n' "$postgres_password"
+  query_timeout=$(read_value RAG_DATABASE_QUERY_TIMEOUT_SECONDS)
+  [ -n "$query_timeout" ] && printf 'RAG_DATABASE__QUERY_TIMEOUT_SECONDS=%s\n' "$query_timeout"
   printf 'RAG_INTERNAL_API_KEY=%s\n' "$rag_api_key"
   [ -n "$run_rag_integration_tests" ] && printf 'RUN_RAG_INTEGRATION_TESTS=%s\n' "$run_rag_integration_tests"
   for mapping in \
@@ -72,10 +87,13 @@ trap 'rm -f "$temporary_file"' EXIT HUP INT TERM
     RAG_RERANKER_API_KEY:RAG_MODELS__RERANKER__API_KEY \
     RAG_RERANKER_HEALTH_URL:RAG_MODELS__RERANKER__HEALTH_URL \
     RAG_MODEL_TIMEOUT_SECONDS:RAG_MODELS__TIMEOUT_SECONDS \
+    RAG_MODEL_HEALTH_TIMEOUT_SECONDS:RAG_MODELS__HEALTH_TIMEOUT_SECONDS \
     RAG_CHAT_BASE_URL:RAG_MODELS__CHAT__BASE_URL \
     RAG_CHAT_MODEL:RAG_MODELS__CHAT__MODEL \
     RAG_CHAT_API_KEY:RAG_MODELS__CHAT__API_KEY \
-    RAG_CHAT_HEALTH_URL:RAG_MODELS__CHAT__HEALTH_URL; do
+    RAG_CHAT_HEALTH_URL:RAG_MODELS__CHAT__HEALTH_URL \
+    RAG_WORKER_NAME:RAG_INDEXING__WORKER_NAME \
+    RAG_WORKER_HEARTBEAT_TIMEOUT_SECONDS:RAG_INDEXING__WORKER_HEARTBEAT_TIMEOUT_SECONDS; do
     source_name=${mapping%%:*}
     target_name=${mapping#*:}
     value=$(read_value "$source_name")

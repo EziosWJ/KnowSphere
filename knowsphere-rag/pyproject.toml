@@ -39,9 +39,6 @@ packages = ["src/knowsphere_rag"]
 addopts = "-ra"
 testpaths = ["tests"]
 asyncio_mode = "auto"
-markers = [
-  "real_models: requires explicitly configured local Embedding, Reranker, and Chat services",
-]
 
 [tool.ruff]
 line-length = 100

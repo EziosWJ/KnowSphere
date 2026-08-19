@@ -49,6 +49,7 @@ API 与 Worker 共享 `knowsphere_rag_documents` 卷；索引任务、文档副�
 ```dotenv
 RAG_RERANKER_BASE_URL=http://127.0.0.1:8001
 RAG_RERANKER_MODEL=BAAI/bge-reranker-v2-m3
+RAG_RERANKER_API_KEY=your-local-token
 RAG_RERANKER_HEALTH_URL=http://127.0.0.1:8001/health
 ```
 
@@ -63,10 +64,12 @@ make rag-integration
 
 第二条命令只连接 `127.0.0.1:15432/knowsphere_test` 的隔离 pgvector 数据库，并在测试前显式执行 RAG migration；测试代码拒绝任何开发库连接。
 
-双行业固定夹具默认使用 Mock 模型跑过同一套索引、检索、重排和回答 Pipeline。配置完整的受控环境可额外执行真实模型检查：
+双行业固定夹具默认使用 Mock 模型跑过同一套索引、检索、重排和回答 Pipeline。它们属于开发完成验证，不能证明真实模型或生产接入就绪。
+
+完成三类模型的 `BASE_URL`、`MODEL`、`API_KEY` 和 `HEALTH_URL` 配置后，可从仓库根目录执行受控真实模型产品闭环：
 
 ```zsh
 make rag-real-models
 ```
 
-未显式设置开关时不会调用真实模型；设置开关但 Embedding、Reranker 或 Chat 配置缺失时会直接失败，不会以 Mock 冒充通过。
+命令仅走 Go 产品 API → RAG API → Worker → pgvector → 真实 Embedding/Reranker/Chat，并验证索引、非流式回答、真实 Reranker、可信引用与删除。它不会使用 Mock、固定响应或进程内替身；任一模型的地址、模型名、密钥或健康地址缺失，或指向仓库 Mock 时会在建容器/调用模型前失败。运行中的 RAG 容器必须可访问模型地址，具体隔离环境、清理和排障方式见 [deploy/README.md](../deploy/README.md#真实模型产品闭环t10)。
