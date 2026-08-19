@@ -60,6 +60,15 @@ func RequestIDFromContext(ctx context.Context) string {
 	return meta.RequestID
 }
 
+// ContextWithRequestID is useful for non-HTTP callers that invoke a service
+// with an already assigned correlation ID, such as an internal client test or
+// a background retry.
+func ContextWithRequestID(ctx context.Context, requestID string) context.Context {
+	meta, _ := RequestMetaFromContext(ctx)
+	meta.RequestID = requestID
+	return context.WithValue(ctx, requestMetaKey{}, meta)
+}
+
 // ContextWithUserID lets authentication middleware expose its authenticated
 // user to request logging without coupling this package to the auth module.
 func ContextWithUserID(ctx context.Context, userID int64) context.Context {

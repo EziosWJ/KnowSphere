@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -29,6 +30,35 @@ func BearerMiddleware(authenticator Authenticator) gin.HandlerFunc {
 		ctx = platformhttp.ContextWithUserID(ctx, principal.UserID)
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
+	}
+}
+
+// AdminAuthorizer is the application-facing role lookup seam. Roles remain
+// database-backed and are deliberately not copied into JWT claims.
+type AdminAuthorizer interface {
+	CurrentUser(context.Context, Principal) (*CurrentUser, error)
+}
+
+// RequireAdmin allows only identities carrying the built-in ADMIN role.
+func RequireAdmin(authorizer AdminAuthorizer) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		principal, ok := PrincipalFromContext(c.Request.Context())
+		if !ok {
+			writeUnauthorized(c)
+			return
+		}
+		current, err := authorizer.CurrentUser(c.Request.Context(), principal)
+		if err != nil {
+			writeUnauthorized(c)
+			return
+		}
+		for _, role := range current.Roles {
+			if role.RoleCode == "ADMIN" {
+				c.Next()
+				return
+			}
+		}
+		platformhttp.AbortError(c, http.StatusForbidden, platformhttp.CodeForbidden, "需要 ADMIN 权限", nil)
 	}
 }
 

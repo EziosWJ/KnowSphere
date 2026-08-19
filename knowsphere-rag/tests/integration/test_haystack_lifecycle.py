@@ -45,9 +45,12 @@ class _WorkerRepository:
         self.claimed = claimed
         self.error_code = None
 
-    async def claim_next_job(self):
+    async def claim_next_job(self, *, worker_id: str, lease_seconds: float, max_attempts: int):
         claimed, self.claimed = self.claimed, None
         return claimed
+
+    async def renew_lease(self, claimed, *, worker_id: str, lease_seconds: float):
+        return True
 
     async def complete_job(self, claimed, chunk_count):
         raise AssertionError("失败任务不得完成")
@@ -59,8 +62,13 @@ class _WorkerRepository:
 class _DeleteRepository:
     def __init__(self, document: Document) -> None:
         self.document = document
+        self.deleted: list[tuple[str, str]] = []
+
+    async def get_document(self, knowledge_base_id: str, document_id: str):
+        return self.document
 
     async def delete_document(self, knowledge_base_id: str, document_id: str):
+        self.deleted.append((knowledge_base_id, document_id))
         document, self.document = self.document, None
         return document
 
@@ -144,14 +152,14 @@ async def test_document_delete_removes_pgvector_chunks_and_local_copy(tmp_path) 
                 )
             ]
         )
-        service = DocumentService(
-            _DeleteRepository(document), storage, max_upload_bytes=1024, chunk_store=store
-        )
+        repository = _DeleteRepository(document)
+        service = DocumentService(repository, storage, max_upload_bytes=1024, chunk_store=store)
         await service.delete(knowledge_base_id="kb_delete", document_id=document_id)
         remaining = await store.filter_documents_async(
             filters={"field": "meta.document_id", "operator": "==", "value": document_id}
         )
         assert remaining == []
         assert not tmp_path.joinpath(document_id, "delete.txt").exists()
+        assert repository.deleted == [("kb_delete", document_id)]
     finally:
         await store.delete_documents_async([chunk_id])

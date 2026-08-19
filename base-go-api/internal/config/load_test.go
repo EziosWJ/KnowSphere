@@ -150,6 +150,35 @@ log:
 	}
 }
 
+func TestLoadFromDirReadsRAGReconciliationRuntimeSettings(t *testing.T) {
+	dir := t.TempDir()
+	writeConfig(t, dir, "config.yaml", `
+database:
+  url: postgres://postgres:5432/base_go_api?sslmode=disable
+  username: compose-user
+  password: compose-password
+jwt:
+  secret: compose-secret
+`)
+	t.Setenv("APP_ENV", "dev")
+	t.Setenv("APP_RAG__RECONCILIATION__INTERVAL", "45s")
+	t.Setenv("APP_RAG__RECONCILIATION__BATCH_SIZE", "17")
+	t.Setenv("APP_RAG__RECONCILIATION__TIMEOUT", "7s")
+	t.Setenv("APP_RAG__RECONCILIATION__BACKOFF", "90s")
+	t.Setenv("APP_RAG__RECONCILIATION__CONCURRENCY", "3")
+
+	cfg, err := LoadFromDir(dir)
+	if err != nil {
+		t.Fatalf("LoadFromDir() error = %v", err)
+	}
+	reconciliation := cfg.RAG.Reconciliation
+	if reconciliation.Interval != 45*time.Second || reconciliation.BatchSize != 17 ||
+		reconciliation.Timeout != 7*time.Second || reconciliation.Backoff != 90*time.Second ||
+		reconciliation.Concurrency != 3 {
+		t.Fatalf("RAG reconciliation config = %#v, want configured runtime values", reconciliation)
+	}
+}
+
 func writeConfig(t *testing.T, dir, name, contents string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o600); err != nil {

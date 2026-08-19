@@ -31,6 +31,7 @@ class DatabaseSettings(BaseModel):
     username: str | None = None
     password: str | None = None
     connect_timeout_seconds: float = Field(default=3, gt=0)
+    query_timeout_seconds: float = Field(default=5, gt=0)
 
     def psycopg_url(self) -> str:
         return _with_credentials(self.url, self.username, self.password, drop_sslmode=False)
@@ -63,6 +64,7 @@ class ModelSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     timeout_seconds: float = Field(default=30, gt=0)
+    health_timeout_seconds: float = Field(default=5, gt=0)
     embedding: ModelEndpointSettings = Field(default_factory=ModelEndpointSettings)
     reranker: ModelEndpointSettings = Field(default_factory=ModelEndpointSettings)
     chat: ModelEndpointSettings = Field(default_factory=ModelEndpointSettings)
@@ -74,6 +76,11 @@ class IndexingSettings(BaseModel):
     storage_dir: Path = Path("/var/lib/knowsphere-rag/documents")
     max_upload_bytes: int = Field(default=20 * 1024 * 1024, ge=1)
     worker_poll_seconds: float = Field(default=1, gt=0)
+    worker_name: str = "indexing"
+    worker_heartbeat_timeout_seconds: float = Field(default=30, gt=0)
+    worker_lease_seconds: float = Field(default=60, gt=0)
+    worker_lease_renew_interval_seconds: float = Field(default=20, gt=0)
+    worker_max_attempts: int = Field(default=3, ge=1)
 
 
 class Settings(BaseModel):

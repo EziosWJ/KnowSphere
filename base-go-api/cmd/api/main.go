@@ -13,12 +13,16 @@ import (
 	_ "github.com/EziosWJ/base-project-golang/base-go-api/docs"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/app"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/auth"
+	"github.com/EziosWJ/base-project-golang/base-go-api/internal/capability"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/config"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/dept"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/dictionary"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/filemgmt"
+	"github.com/EziosWJ/base-project-golang/base-go-api/internal/knowledgebase"
+	"github.com/EziosWJ/base-project-golang/base-go-api/internal/knowledgedocument"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/logmgmt"
 	platformdatabase "github.com/EziosWJ/base-project-golang/base-go-api/internal/platform/database"
+	"github.com/EziosWJ/base-project-golang/base-go-api/internal/ragclient"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/rbac"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/sysconfig"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/usermgmt"
@@ -94,21 +98,75 @@ func main() {
 		slog.Error("build log service", "error", err)
 		os.Exit(1)
 	}
+	ragClient, err := ragclient.NewClientWithTimeout(cfg.RAG.BaseURL, cfg.RAG.APIKey, cfg.RAG.Timeout)
+	if err != nil {
+		slog.Error("build RAG client", "error", err)
+		os.Exit(1)
+	}
+	knowledgeBaseService, err := knowledgebase.NewService(
+		knowledgebase.NewRepository(database.GORM), ragClient,
+	)
+	if err != nil {
+		slog.Error("build knowledge base service", "error", err)
+		os.Exit(1)
+	}
+	knowledgeBaseTrialService, err := knowledgebase.NewTrialService(
+		knowledgebase.NewRepository(database.GORM), ragClient,
+	)
+	if err != nil {
+		slog.Error("build knowledge base trial service", "error", err)
+		os.Exit(1)
+	}
+	knowledgeDocumentRepository := knowledgedocument.NewRepository(database.GORM)
+	knowledgeDocumentService, err := knowledgedocument.NewService(
+		knowledgeDocumentRepository, fileService, ragClient,
+	)
+	if err != nil {
+		slog.Error("build knowledge document service", "error", err)
+		os.Exit(1)
+	}
+	capabilityService, err := capability.NewService(ragClient)
+	if err != nil {
+		slog.Error("build RAG capability service", "error", err)
+		os.Exit(1)
+	}
 
 	application, err := app.New(*cfg, database, app.Dependencies{
-		Auth:       authService,
-		RBAC:       rbacService,
-		Department: deptService,
-		User:       userService,
-		Dictionary: dictionaryService,
-		SysConfig:  configService,
-		File:       fileService,
-		Log:        logService,
+		Auth:               authService,
+		RBAC:               rbacService,
+		Department:         deptService,
+		User:               userService,
+		Dictionary:         dictionaryService,
+		SysConfig:          configService,
+		File:               fileService,
+		Log:                logService,
+		KnowledgeBase:      knowledgeBaseService,
+		KnowledgeBaseTrial: knowledgeBaseTrialService,
+		KnowledgeDocument:  knowledgeDocumentService,
+		Capability:         capabilityService,
 	})
 	if err != nil {
 		slog.Error("build application", "error", err)
 		os.Exit(1)
 	}
+	reconciler, err := knowledgedocument.NewReconciler(
+		knowledgeDocumentService,
+		knowledgeDocumentRepository,
+		knowledgedocument.ReconcilerConfig{
+			Interval:    cfg.RAG.Reconciliation.Interval,
+			BatchSize:   cfg.RAG.Reconciliation.BatchSize,
+			Timeout:     cfg.RAG.Reconciliation.Timeout,
+			Backoff:     cfg.RAG.Reconciliation.Backoff,
+			Concurrency: cfg.RAG.Reconciliation.Concurrency,
+		},
+		application.Logger,
+	)
+	if err != nil {
+		application.Logger.Error("build knowledge document reconciler", "error", err)
+		os.Exit(1)
+	}
+	reconcileContext, stopReconciliation := context.WithCancel(context.Background())
+	go reconciler.Run(reconcileContext)
 
 	server := &http.Server{
 		Addr:         cfg.HTTP.Address,
@@ -132,6 +190,10 @@ func main() {
 
 	shutdownContext, cancel := context.WithTimeout(context.Background(), cfg.HTTP.ShutdownTimeout)
 	defer cancel()
+	stopReconciliation()
+	if err := reconciler.Wait(shutdownContext); err != nil {
+		application.Logger.Error("knowledge document reconciler shutdown failed", "error", err)
+	}
 	if err := server.Shutdown(shutdownContext); err != nil {
 		application.Logger.Error("HTTP server shutdown failed", "error", err)
 		os.Exit(1)

@@ -106,6 +106,7 @@ class IndexMetadataComponent:
         document_index_version: int,
         source_filename: str,
         metadata: dict[str, Any],
+        index_claim_token: str | None = None,
     ) -> dict[str, list[Document]]:
         title = Path(source_filename).stem
         enriched: list[Document] = []
@@ -125,6 +126,11 @@ class IndexMetadataComponent:
                     "source_filename": source_filename,
                 }
             )
+            if index_claim_token:
+                product_meta["index_claim_token"] = index_claim_token
+                product_meta["document_claim_key"] = (
+                    f"{document_id}:{document_index_version}:{index_claim_token}"
+                )
             enriched.append(
                 Document(
                     id=new_prefixed_ulid("chunk_"),
@@ -144,6 +150,7 @@ class IndexMetadataComponent:
         document_index_version: int,
         source_filename: str,
         metadata: dict[str, Any],
+        index_claim_token: str | None = None,
     ) -> dict[str, list[Document]]:
         return self.run(
             documents=documents,
@@ -153,6 +160,7 @@ class IndexMetadataComponent:
             document_index_version=document_index_version,
             source_filename=source_filename,
             metadata=metadata,
+            index_claim_token=index_claim_token,
         )
 
 

@@ -8,8 +8,12 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from knowsphere_rag.api.auth import require_internal_api_key
-from knowsphere_rag.api.errors import ApiError
+from knowsphere_rag.api.errors import ApiError, ApiErrorEnvelope
 from knowsphere_rag.application.chat import ChatService
+from knowsphere_rag.application.retrieval import (
+    IncompatibleKnowledgeBaseIndexesError,
+    KnowledgeBaseIndexesUnavailableError,
+)
 from knowsphere_rag.infrastructure.model_clients import ModelClientError
 
 
@@ -37,6 +41,7 @@ class ChatResponse(BaseModel):
     status: str
     answer: str
     citations: list[CitationResponse]
+    reranker_degraded: bool
     usage: dict[str, Any]
     timings_ms: dict[str, float]
     finish_reason: str
@@ -47,7 +52,24 @@ async def _service(request: Request) -> ChatService:
     return request.app.state.chat_service
 
 
-@router.post("", response_model=ChatResponse)
+_REQUEST_ID_HEADER = {
+    "X-Request-ID": {
+        "description": "跨服务请求 ID",
+        "schema": {"type": "string"},
+    }
+}
+
+
+@router.post(
+    "",
+    response_model=ChatResponse,
+    responses={
+        200: {"headers": _REQUEST_ID_HEADER},
+        401: {"model": ApiErrorEnvelope, "headers": _REQUEST_ID_HEADER},
+        422: {"model": ApiErrorEnvelope, "headers": _REQUEST_ID_HEADER},
+        503: {"model": ApiErrorEnvelope, "headers": _REQUEST_ID_HEADER},
+    },
+)
 async def chat(body: ChatRequest, request: Request, service: ChatService = Depends(_service)) -> ChatResponse:
     try:
         result = await service.answer(
@@ -59,6 +81,22 @@ async def chat(body: ChatRequest, request: Request, service: ChatService = Depen
         )
     except ModelClientError as exc:
         raise ApiError(status_code=503, code="MODEL_UNAVAILABLE", message=str(exc), stage=exc.stage) from exc
+    except IncompatibleKnowledgeBaseIndexesError as exc:
+        raise ApiError(
+            status_code=422,
+            code="INCOMPATIBLE_KNOWLEDGE_BASE_INDEXES",
+            message=str(exc),
+            stage="retrieval",
+            details={"knowledge_base_ids": body.knowledge_base_ids},
+        ) from exc
+    except KnowledgeBaseIndexesUnavailableError as exc:
+        raise ApiError(
+            status_code=422,
+            code="KNOWLEDGE_BASE_INDEXES_UNAVAILABLE",
+            message=str(exc),
+            stage="retrieval",
+            details={"knowledge_base_ids": exc.knowledge_base_ids},
+        ) from exc
     except ValueError as exc:
         raise ApiError(status_code=422, code="VALIDATION_ERROR", message=str(exc)) from exc
     return ChatResponse(
@@ -66,6 +104,7 @@ async def chat(body: ChatRequest, request: Request, service: ChatService = Depen
         status=result.status,
         answer=result.answer,
         citations=[CitationResponse(**citation.__dict__) for citation in result.citations],
+        reranker_degraded=result.reranker_degraded,
         usage=result.usage,
         timings_ms=result.timings_ms,
         finish_reason=result.finish_reason,

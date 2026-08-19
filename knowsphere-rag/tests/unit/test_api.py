@@ -70,3 +70,15 @@ async def test_internal_api_key_dependency_rejects_missing_or_invalid_keys() -> 
         assert (await client.get("/v1/test")).status_code == 401
         assert (await client.get("/v1/test", headers={"X-API-Key": "wrong-key"})).status_code == 401
         assert (await client.get("/v1/test", headers={"X-API-Key": "expected-key"})).status_code == 200
+
+
+async def test_incoming_request_id_is_preserved_for_cross_service_correlation() -> None:
+    app = create_app()
+    transport = httpx.ASGITransport(app=app)
+    incoming = "req_from_go_123"
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/health", headers={"X-Request-ID": incoming})
+
+    assert response.status_code == 200
+    assert response.headers["X-Request-ID"] == incoming

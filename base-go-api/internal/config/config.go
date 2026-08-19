@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -30,6 +31,7 @@ type Config struct {
 	Database    DatabaseConfig `koanf:"database"`
 	File        FileConfig     `koanf:"file"`
 	JWT         JWTConfig      `koanf:"jwt"`
+	RAG         RAGConfig      `koanf:"rag"`
 	Log         LogConfig      `koanf:"log"`
 }
 
@@ -77,6 +79,21 @@ type JWTConfig struct {
 	Issuer   string        `koanf:"issuer"`
 	Audience string        `koanf:"audience"`
 	TTL      time.Duration `koanf:"ttl"`
+}
+
+type RAGConfig struct {
+	BaseURL        string                  `koanf:"base_url"`
+	APIKey         string                  `koanf:"api_key"`
+	Timeout        time.Duration           `koanf:"timeout"`
+	Reconciliation RAGReconciliationConfig `koanf:"reconciliation"`
+}
+
+type RAGReconciliationConfig struct {
+	Interval    time.Duration `koanf:"interval"`
+	BatchSize   int           `koanf:"batch_size"`
+	Timeout     time.Duration `koanf:"timeout"`
+	Backoff     time.Duration `koanf:"backoff"`
+	Concurrency int           `koanf:"concurrency"`
 }
 
 type LogConfig struct {
@@ -177,6 +194,33 @@ func (c Config) Validate() error {
 	}
 	if c.JWT.TTL <= 0 {
 		errs = append(errs, errors.New("jwt.ttl must be greater than zero"))
+	}
+	if strings.TrimSpace(c.RAG.BaseURL) != "" {
+		endpoint, err := url.Parse(c.RAG.BaseURL)
+		if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.Host == "" {
+			errs = append(errs, errors.New("rag.base_url must be an HTTP URL"))
+		}
+	}
+	if c.RAG.Timeout <= 0 {
+		errs = append(errs, errors.New("rag.timeout must be greater than zero"))
+	}
+	if c.HTTP.WriteTimeout > 0 && c.RAG.Timeout > 0 && c.HTTP.WriteTimeout <= c.RAG.Timeout {
+		errs = append(errs, errors.New("http.write_timeout must be greater than rag.timeout"))
+	}
+	if c.RAG.Reconciliation.Interval <= 0 {
+		errs = append(errs, errors.New("rag.reconciliation.interval must be greater than zero"))
+	}
+	if c.RAG.Reconciliation.BatchSize <= 0 {
+		errs = append(errs, errors.New("rag.reconciliation.batch_size must be greater than zero"))
+	}
+	if c.RAG.Reconciliation.Timeout <= 0 {
+		errs = append(errs, errors.New("rag.reconciliation.timeout must be greater than zero"))
+	}
+	if c.RAG.Reconciliation.Backoff < 0 {
+		errs = append(errs, errors.New("rag.reconciliation.backoff must not be negative"))
+	}
+	if c.RAG.Reconciliation.Concurrency <= 0 {
+		errs = append(errs, errors.New("rag.reconciliation.concurrency must be greater than zero"))
 	}
 
 	if !oneOf(c.Log.Level, "debug", "info", "warn", "error") {

@@ -6,6 +6,7 @@ from haystack import Document
 
 from knowsphere_rag.application.retrieval import (
     IncompatibleKnowledgeBaseIndexesError,
+    KnowledgeBaseIndexesUnavailableError,
     RetrievalService,
 )
 from knowsphere_rag.bootstrap.config import SecuritySettings, Settings
@@ -70,6 +71,8 @@ def _index(
     embedding_model_alias: str = "default",
     embedding_dimension: int | None = 3,
     profile_id: str = "profile_default",
+    active_document_version_keys: tuple[str, ...] = ("doc_a:1", "doc_b:1"),
+    active_document_claim_tokens: dict[str, str] | None = None,
     **config,
 ) -> ActiveKnowledgeBaseIndex:
     return ActiveKnowledgeBaseIndex(
@@ -81,7 +84,8 @@ def _index(
         rag_profile_version=1,
         retrieval_config={"top_k": 5, "reranker_enabled": True, **config},
         generation_config={"context_max_tokens": 6000},
-        active_document_version_keys=("doc_a:1", "doc_b:1"),
+        active_document_version_keys=active_document_version_keys,
+        active_document_claim_tokens=active_document_claim_tokens or {},
     )
 
 
@@ -121,6 +125,41 @@ async def test_retrieval_maps_pipeline_results_and_builds_activity_filters() -> 
     )
 
 
+async def test_retrieval_requires_published_claim_token_for_active_version() -> None:
+    pipeline = _Pipeline(_documents())
+    await RetrievalService(
+        _Repository(
+            [
+                _index(
+                    active_document_claim_tokens={"doc_a:1": "claim-new"},
+                )
+            ]
+        ),
+        _Pipelines(pipeline),
+    ).retrieve(query="测试检索", knowledge_base_ids=["kb_one"], metadata_filter={}, debug=False)
+
+    filters = pipeline.data["retriever"]["filters"]
+    visibility = next(
+        condition
+        for condition in filters["conditions"]
+        if condition.get("operator") == "OR"
+        and any(
+            nested.get("field") == "meta.document_claim_key"
+            for nested in condition["conditions"]
+        )
+    )
+    assert {
+        "field": "meta.document_claim_key",
+        "operator": "in",
+        "value": ["doc_a:1:claim-new"],
+    } in visibility["conditions"]
+    assert {
+        "field": "meta.document_version_key",
+        "operator": "in",
+        "value": ["doc_a:1"],
+    } not in visibility["conditions"]
+
+
 async def test_reranker_failure_degrades_when_profile_allows_it() -> None:
     pipeline = _Pipeline(
         [
@@ -151,6 +190,22 @@ async def test_joint_retrieval_rejects_different_profiles() -> None:
         await RetrievalService(repository, _Pipelines(_Pipeline([]))).retrieve(
             query="测试", knowledge_base_ids=["kb_one", "kb_two"], metadata_filter={}, debug=False
         )
+
+
+async def test_joint_retrieval_rejects_every_empty_or_missing_knowledge_base() -> None:
+    repository = _Repository(
+        [_index(), _index(knowledge_base_id="kb_empty", active_document_version_keys=())]
+    )
+
+    with pytest.raises(KnowledgeBaseIndexesUnavailableError) as caught:
+        await RetrievalService(repository, _Pipelines(_Pipeline([]))).retrieve(
+            query="测试",
+            knowledge_base_ids=["kb_one", "kb_empty", "kb_missing"],
+            metadata_filter={},
+            debug=False,
+        )
+
+    assert caught.value.knowledge_base_ids == ["kb_empty", "kb_missing"]
 
 
 async def test_rewrite_fallback_is_traced_only_when_debug_enabled() -> None:

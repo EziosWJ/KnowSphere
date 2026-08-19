@@ -7,6 +7,19 @@ from typing import Any
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+
+class ApiErrorBody(BaseModel):
+    code: str
+    message: str
+    stage: str
+    details: Any
+
+
+class ApiErrorEnvelope(BaseModel):
+    request_id: str
+    error: ApiErrorBody
 
 
 class ApiError(Exception):
@@ -68,4 +81,3 @@ async def handle_unexpected_error(request: Request, _: Exception) -> JSONRespons
             stage="internal",
         ),
     )
-

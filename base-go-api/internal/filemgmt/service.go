@@ -2,6 +2,7 @@ package filemgmt
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"mime/multipart"
 	"strings"
@@ -31,11 +32,32 @@ func (s *Service) Upload(ctx context.Context, m AuditMetadata, header *multipart
 		return File{}, err
 	}
 	defer func() { _ = src.Close() }()
-	stored, err := s.storage.Save(ctx, header.Filename, src)
+	return s.UploadReader(ctx, m, header.Filename, header.Header.Get("Content-Type"), header.Size, src, businessModule, remark)
+}
+
+// UploadReader persists a bounded stream as a file asset. Callers that receive
+// an upstream multipart stream can use this seam without first materializing
+// the content in memory.
+func (s *Service) UploadReader(ctx context.Context, m AuditMetadata, originalName, mimeType string, size int64, src io.Reader, businessModule, remark string) (File, error) {
+	if src == nil || strings.TrimSpace(originalName) == "" || size <= 0 {
+		return File{}, ErrFileEmpty
+	}
+	if size > MaxFileSize {
+		return File{}, ErrFileTooLarge
+	}
+	stored, err := s.storage.Save(ctx, originalName, io.LimitReader(src, MaxFileSize+1))
 	if err != nil {
 		return File{}, err
 	}
-	f := File{OriginalName: header.Filename, StorageName: stored.Name, Extension: stored.Extension, MimeType: header.Header.Get("Content-Type"), FileSize: stored.Size, FileMD5: stored.MD5, StoragePath: stored.Path, BusinessModule: businessModule, Status: StatusEnabled, Remark: stringPtr(remark)}
+	if stored.Size > MaxFileSize {
+		s.compensate(ctx, stored.Path)
+		return File{}, ErrFileTooLarge
+	}
+	if stored.Size != size {
+		s.compensate(ctx, stored.Path)
+		return File{}, ErrFileSizeMismatch
+	}
+	f := File{OriginalName: originalName, StorageName: stored.Name, Extension: stored.Extension, MimeType: mimeType, FileSize: stored.Size, FileMD5: stored.MD5, StoragePath: stored.Path, BusinessModule: businessModule, Status: StatusEnabled, Remark: stringPtr(remark)}
 	f, err = s.store.Create(ctx, f, AuditEvent{Action: "file.upload", Resource: "file", ResourceID: 0, Summary: "上传文件", Metadata: m})
 	if err != nil {
 		s.compensate(ctx, stored.Path)

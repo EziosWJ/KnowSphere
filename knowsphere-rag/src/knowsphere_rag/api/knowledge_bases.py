@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from knowsphere_rag.api.auth import require_internal_api_key
 from knowsphere_rag.api.errors import ApiError
 from knowsphere_rag.application.knowledge_bases import (
-    KnowledgeBaseConflictError,
-    KnowledgeBaseNotFoundError,
+	KnowledgeBaseConflictError,
+	KnowledgeBaseNotEmptyError,
+	KnowledgeBaseNotFoundError,
     KnowledgeBaseService,
     ProfileNotFoundError,
 )
@@ -44,6 +45,22 @@ class RagProfileReferenceRequest(BaseModel):
 class CreateKnowledgeBaseRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    knowledge_base_id: str | None = Field(default=None, min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=4_000)
+    default_rag_profile: RagProfileReferenceRequest = Field(default_factory=RagProfileReferenceRequest)
+
+    @field_validator("name")
+    @classmethod
+    def name_must_not_be_whitespace(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("知识库名称不能为空")
+        return value
+
+
+class UpdateKnowledgeBaseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: str = Field(min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=4_000)
     default_rag_profile: RagProfileReferenceRequest = Field(default_factory=RagProfileReferenceRequest)
@@ -69,6 +86,9 @@ class KnowledgeBaseResponse(BaseModel):
     default_rag_profile: RagProfileReferenceResponse
     created_at: datetime
     updated_at: datetime
+    active_index_version: int
+    embedding_model_alias: str
+    embedding_dimension: int | None
 
     @classmethod
     def from_domain(cls, knowledge_base: KnowledgeBase) -> KnowledgeBaseResponse:
@@ -83,6 +103,9 @@ class KnowledgeBaseResponse(BaseModel):
             ),
             created_at=knowledge_base.created_at,
             updated_at=knowledge_base.updated_at,
+            active_index_version=knowledge_base.active_index_version,
+            embedding_model_alias=knowledge_base.embedding_model_alias,
+            embedding_dimension=knowledge_base.embedding_dimension,
         )
 
 
@@ -99,10 +122,12 @@ async def _service(request: Request) -> KnowledgeBaseService:
 @router.post("", response_model=KnowledgeBaseResponse, status_code=status.HTTP_201_CREATED)
 async def create_knowledge_base(
     body: CreateKnowledgeBaseRequest,
+    response: Response,
     service: KnowledgeBaseService = Depends(_service),
 ) -> KnowledgeBaseResponse:
     try:
-        knowledge_base = await service.create(
+        knowledge_base, created = await service.register(
+            knowledge_base_id=body.knowledge_base_id,
             name=body.name,
             description=body.description,
             default_rag_profile=RagProfileReference(
@@ -125,10 +150,15 @@ async def create_knowledge_base(
             status_code=409,
             code="KNOWLEDGE_BASE_CONFLICT",
             message="同名知识库已存在",
-            details={"name": body.name.strip()},
+            details={
+                "knowledge_base_id": body.knowledge_base_id,
+                "name": body.name.strip(),
+            },
         ) from exc
     except ValueError as exc:
         raise ApiError(status_code=422, code="VALIDATION_ERROR", message=str(exc)) from exc
+    if not created:
+        response.status_code = status.HTTP_200_OK
     return KnowledgeBaseResponse.from_domain(knowledge_base)
 
 
@@ -165,3 +195,77 @@ async def get_knowledge_base(
             details={"knowledge_base_id": knowledge_base_id},
         ) from exc
     return KnowledgeBaseResponse.from_domain(knowledge_base)
+
+
+@router.put("/{knowledge_base_id}", response_model=KnowledgeBaseResponse)
+async def update_knowledge_base(
+    knowledge_base_id: str,
+    body: UpdateKnowledgeBaseRequest,
+    response: Response,
+    service: KnowledgeBaseService = Depends(_service),
+) -> KnowledgeBaseResponse:
+    try:
+        knowledge_base, created = await service.update(
+            knowledge_base_id=knowledge_base_id,
+            name=body.name,
+            description=body.description,
+            default_rag_profile=RagProfileReference(
+                profile_id=body.default_rag_profile.profile_id,
+                version=body.default_rag_profile.version,
+            ),
+        )
+    except ProfileNotFoundError as exc:
+        raise ApiError(
+            status_code=422,
+            code="RAG_PROFILE_NOT_FOUND",
+            message="指定的 RAG Profile 不存在或未启用",
+            details={
+                "profile_id": body.default_rag_profile.profile_id,
+                "version": body.default_rag_profile.version,
+            },
+        ) from exc
+    except KnowledgeBaseNotFoundError as exc:
+        raise ApiError(
+            status_code=404,
+            code="KNOWLEDGE_BASE_NOT_FOUND",
+            message="知识库不存在",
+            details={"knowledge_base_id": knowledge_base_id},
+        ) from exc
+    except KnowledgeBaseConflictError as exc:
+        raise ApiError(
+            status_code=409,
+            code="KNOWLEDGE_BASE_CONFLICT",
+            message="知识库内容冲突",
+            details={"knowledge_base_id": knowledge_base_id},
+        ) from exc
+    except ValueError as exc:
+        raise ApiError(status_code=422, code="VALIDATION_ERROR", message=str(exc)) from exc
+    if created:
+        response.status_code = status.HTTP_201_CREATED
+    return KnowledgeBaseResponse.from_domain(knowledge_base)
+
+
+@router.delete("/{knowledge_base_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_knowledge_base(
+    knowledge_base_id: str,
+    service: KnowledgeBaseService = Depends(_service),
+) -> Response:
+    try:
+        await service.delete(knowledge_base_id=knowledge_base_id)
+    except KnowledgeBaseNotEmptyError as exc:
+        raise ApiError(
+            status_code=409,
+            code="KNOWLEDGE_BASE_NOT_EMPTY",
+            message="知识库仍包含未删除文档",
+            details={"knowledge_base_id": knowledge_base_id},
+        ) from exc
+    except KnowledgeBaseNotFoundError as exc:
+        raise ApiError(
+            status_code=404,
+            code="KNOWLEDGE_BASE_NOT_FOUND",
+            message="知识库不存在",
+            details={"knowledge_base_id": knowledge_base_id},
+        ) from exc
+    except ValueError as exc:
+        raise ApiError(status_code=422, code="VALIDATION_ERROR", message=str(exc)) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

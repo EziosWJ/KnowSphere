@@ -11,6 +11,7 @@ from knowsphere_rag.api.auth import require_internal_api_key
 from knowsphere_rag.api.errors import ApiError
 from knowsphere_rag.application.retrieval import (
     IncompatibleKnowledgeBaseIndexesError,
+    KnowledgeBaseIndexesUnavailableError,
     RetrievalService,
 )
 from knowsphere_rag.infrastructure.model_clients import ModelClientError
@@ -68,6 +69,14 @@ async def retrieve(
             code="INCOMPATIBLE_KNOWLEDGE_BASE_INDEXES",
             message=str(exc),
             stage="retrieval",
+        ) from exc
+    except KnowledgeBaseIndexesUnavailableError as exc:
+        raise ApiError(
+            status_code=422,
+            code="KNOWLEDGE_BASE_INDEXES_UNAVAILABLE",
+            message=str(exc),
+            stage="retrieval",
+            details={"knowledge_base_ids": exc.knowledge_base_ids},
         ) from exc
     except ModelClientError as exc:
         raise ApiError(status_code=503, code="MODEL_UNAVAILABLE", message=str(exc), stage=exc.stage) from exc

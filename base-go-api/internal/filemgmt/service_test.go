@@ -151,6 +151,42 @@ func TestUploadBatchFailureDoesNotAffectIndependentFiles(t *testing.T) {
 	}
 }
 
+func TestUploadReaderRejectsDeclaredSizeMismatchAndCompensatesAsset(t *testing.T) {
+	storage := &memoryStorage{}
+	service, err := NewService(&memoryStore{}, storage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = service.UploadReader(
+		context.Background(), AuditMetadata{ActorID: 1}, "guide.txt", "text/plain", 4,
+		strings.NewReader("hello"), "knowledge_document", "",
+	)
+	if !errors.Is(err, ErrFileSizeMismatch) {
+		t.Fatalf("UploadReader() error = %v, want size mismatch", err)
+	}
+	if len(storage.saved) != 1 || len(storage.removed) != 1 || storage.saved[0] != storage.removed[0] {
+		t.Fatalf("saved=%v removed=%v, want compensated asset", storage.saved, storage.removed)
+	}
+}
+
+func TestUploadReaderRejectsActualStreamOverLimitAndCompensatesAsset(t *testing.T) {
+	storage := &countingStorage{}
+	service, err := NewService(&memoryStore{}, storage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = service.UploadReader(
+		context.Background(), AuditMetadata{ActorID: 1}, "guide.txt", "text/plain", MaxFileSize,
+		&limitReader{remaining: MaxFileSize + 1}, "knowledge_document", "",
+	)
+	if !errors.Is(err, ErrFileTooLarge) {
+		t.Fatalf("UploadReader() error = %v, want too large", err)
+	}
+	if storage.saved != 1 || storage.removed != 1 {
+		t.Fatalf("saved=%d removed=%d, want compensated over-limit asset", storage.saved, storage.removed)
+	}
+}
+
 func multipartHeader(t *testing.T, name, content, contentType string) *multipart.FileHeader {
 	t.Helper()
 	var body bytes.Buffer
@@ -327,6 +363,37 @@ type memoryStorage struct {
 	saved       []string
 	removed     []string
 	removeError error
+}
+
+type countingStorage struct {
+	saved, removed int
+}
+
+func (s *countingStorage) Save(_ context.Context, name string, src io.Reader) (StoredFile, error) {
+	s.saved++
+	n, err := io.Copy(io.Discard, src)
+	return StoredFile{Name: name, Path: "over-limit", Size: n}, err
+}
+
+func (s *countingStorage) Open(context.Context, string) (io.ReadSeekCloser, error) {
+	return nil, ErrNotFound
+}
+func (s *countingStorage) Remove(context.Context, string) error { s.removed++; return nil }
+
+type limitReader struct{ remaining int64 }
+
+func (r *limitReader) Read(p []byte) (int, error) {
+	if r.remaining == 0 {
+		return 0, io.EOF
+	}
+	if int64(len(p)) > r.remaining {
+		p = p[:int(r.remaining)]
+	}
+	for i := range p {
+		p[i] = 'x'
+	}
+	r.remaining -= int64(len(p))
+	return len(p), nil
 }
 
 func (s *memoryStorage) Save(_ context.Context, name string, src io.Reader) (StoredFile, error) {

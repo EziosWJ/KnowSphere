@@ -14,11 +14,14 @@ from knowsphere_rag.api.errors import (
     handle_unexpected_error,
     handle_validation_error,
 )
+from knowsphere_rag.api.capabilities import router as capabilities_router
+from knowsphere_rag.api.documents import job_router as index_jobs_router
 from knowsphere_rag.api.documents import router as documents_router
 from knowsphere_rag.api.chat import router as chat_router
 from knowsphere_rag.api.chat_stream import router as chat_stream_router
 from knowsphere_rag.api.knowledge_bases import router as knowledge_bases_router
 from knowsphere_rag.application.chat import ChatService
+from knowsphere_rag.application.capabilities import CapabilityChecker
 from knowsphere_rag.application.chat_stream import ChatStreamService
 from knowsphere_rag.api.retrieval import router as retrieval_router
 from knowsphere_rag.application.documents import DocumentService
@@ -43,6 +46,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="KnowSphere RAG", version="0.1.0")
     app.state.settings = resolved_settings
     app.state.readiness_checker = ReadinessChecker(resolved_settings)
+    app.state.capability_checker = CapabilityChecker(
+        resolved_settings,
+        readiness_checker=app.state.readiness_checker,
+    )
     document_store = create_haystack_document_store(resolved_settings.database)
     app.state.knowledge_base_service = KnowledgeBaseService(
         PostgresKnowledgeBaseRepository(resolved_settings.database)
@@ -98,7 +105,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(payload, status_code=200 if is_ready else 503)
 
     app.include_router(knowledge_bases_router)
+    app.include_router(capabilities_router)
     app.include_router(documents_router)
+    app.include_router(index_jobs_router)
     app.include_router(retrieval_router)
     app.include_router(chat_router)
     app.include_router(chat_stream_router)

@@ -17,10 +17,11 @@ const (
 )
 
 var (
-	ErrNotFound     = errors.New("数据不存在")
-	ErrInvalid      = errors.New("参数错误")
-	ErrFileEmpty    = errors.New("文件不能为空")
-	ErrFileTooLarge = errors.New("单文件不能超过 50MB")
+	ErrNotFound         = errors.New("数据不存在")
+	ErrInvalid          = errors.New("参数错误")
+	ErrFileEmpty        = errors.New("文件不能为空")
+	ErrFileTooLarge     = errors.New("单文件不能超过 50MB")
+	ErrFileSizeMismatch = errors.New("文件大小与请求声明不一致")
 )
 
 type File struct {

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 
@@ -17,6 +17,7 @@ class ActiveKnowledgeBaseIndex:
     retrieval_config: dict[str, Any]
     generation_config: dict[str, Any]
     active_document_version_keys: tuple[str, ...] = ()
+    active_document_claim_tokens: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

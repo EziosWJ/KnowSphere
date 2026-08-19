@@ -7,6 +7,12 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from knowsphere_rag.domain.ids import new_prefixed_ulid
 
 
+def _valid_request_id(value: str | None) -> bool:
+    if not value or len(value) > 128:
+        return False
+    return all("!" <= char <= "~" for char in value)
+
+
 class RequestIdMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self._app = app
@@ -16,7 +22,11 @@ class RequestIdMiddleware:
             await self._app(scope, receive, send)
             return
 
-        request_id = new_prefixed_ulid("req_")
+        incoming_request_id = next(
+            (value.decode("latin-1") for key, value in scope.get("headers", []) if key == b"x-request-id"),
+            None,
+        )
+        request_id = incoming_request_id if _valid_request_id(incoming_request_id) else new_prefixed_ulid("req_")
         scope.setdefault("state", {})["request_id"] = request_id
 
         async def send_with_request_id(message: Message) -> None:

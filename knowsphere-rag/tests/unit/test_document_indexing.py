@@ -32,7 +32,7 @@ from knowsphere_rag.domain.knowledge_base import (
 from knowsphere_rag.infrastructure.document_storage import LocalDocumentStorage
 from knowsphere_rag.bootstrap.config import SecuritySettings, Settings
 from knowsphere_rag.main import create_app
-from knowsphere_rag.pipelines.components import TokenWindowSplitter
+from knowsphere_rag.pipelines.components import IndexMetadataComponent, TokenWindowSplitter
 from knowsphere_rag.pipelines.factory import SUPPORTED_MIME_TYPES
 
 
@@ -89,6 +89,23 @@ class _Repository:
         document = await self.get_document(knowledge_base_id, document_id)
         self.submission = None
         return document
+
+
+def test_index_metadata_component_accepts_and_fences_claim_token() -> None:
+    result = IndexMetadataComponent().run(
+        documents=[HaystackDocument(content="chunk")],
+        knowledge_base_id="kb_test",
+        knowledge_base_index_version=1,
+        document_id="doc_test",
+        document_index_version=2,
+        source_filename="guide.md",
+        metadata={"source": "fixture"},
+        index_claim_token="claim_test",
+    )
+
+    metadata = result["documents"][0].meta
+    assert metadata["index_claim_token"] == "claim_test"
+    assert metadata["document_claim_key"] == "doc_test:2:claim_test"
 
 
 async def test_document_service_creates_prefixed_resources_and_reuses_identical_content(
@@ -198,15 +215,24 @@ class _WorkerRepository:
         self.completed = []
         self.failed = []
 
-    async def claim_next_job(self) -> ClaimedIndexJob | None:
+    async def claim_next_job(
+        self, *, worker_id: str, lease_seconds: float, max_attempts: int
+    ) -> ClaimedIndexJob | None:
         result, self.claimed = self.claimed, None  # type: ignore[assignment]
         return result
 
-    async def complete_job(self, claimed: ClaimedIndexJob, chunk_count: int) -> None:
-        self.completed = chunk_count
+    async def renew_lease(
+        self, claimed: ClaimedIndexJob, *, worker_id: str, lease_seconds: float
+    ) -> bool:
+        return True
 
-    async def fail_job(self, claimed: ClaimedIndexJob, error_code: str) -> None:
+    async def complete_job(self, claimed: ClaimedIndexJob, chunk_count: int) -> bool:
+        self.completed = chunk_count
+        return True
+
+    async def fail_job(self, claimed: ClaimedIndexJob, error_code: str) -> bool:
         self.failed.append(error_code)
+        return True
 
 
 class _IndexPipeline:

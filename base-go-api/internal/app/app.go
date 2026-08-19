@@ -9,10 +9,13 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/auth"
+	"github.com/EziosWJ/base-project-golang/base-go-api/internal/capability"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/config"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/dept"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/dictionary"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/filemgmt"
+	"github.com/EziosWJ/base-project-golang/base-go-api/internal/knowledgebase"
+	"github.com/EziosWJ/base-project-golang/base-go-api/internal/knowledgedocument"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/logmgmt"
 	platformhttp "github.com/EziosWJ/base-project-golang/base-go-api/internal/platform/http"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/rbac"
@@ -23,14 +26,18 @@ import (
 // Dependencies holds the named business services the HTTP application assembles.
 // All fields are required; a missing service fails application construction.
 type Dependencies struct {
-	Auth       *auth.Service
-	RBAC       *rbac.Service
-	Department *dept.Service
-	User       *usermgmt.Service
-	Dictionary *dictionary.Service
-	SysConfig  *sysconfig.Service
-	File       *filemgmt.Service
-	Log        *logmgmt.Service
+	Auth               *auth.Service
+	RBAC               *rbac.Service
+	Department         *dept.Service
+	User               *usermgmt.Service
+	Dictionary         *dictionary.Service
+	SysConfig          *sysconfig.Service
+	File               *filemgmt.Service
+	Log                *logmgmt.Service
+	KnowledgeBase      *knowledgebase.Service
+	KnowledgeBaseTrial *knowledgebase.TrialService
+	KnowledgeDocument  *knowledgedocument.Service
+	Capability         *capability.Service
 }
 
 // Application is the assembled HTTP application and its process logger.
@@ -115,6 +122,43 @@ func New(cfg config.Config, readiness platformhttp.ReadinessChecker, deps Depend
 		return nil, fmt.Errorf("create log handler: %w", err)
 	}
 	logmgmt.RegisterRoutes(system, logHandler)
+
+	if deps.KnowledgeBase != nil {
+		knowledgeBaseHandler, err := knowledgebase.NewHandler(deps.KnowledgeBase)
+		if err != nil {
+			return nil, fmt.Errorf("create knowledge base handler: %w", err)
+		}
+		knowledgeBases := router.Group("/api/v1/knowledge-bases")
+		knowledgeBases.Use(auth.BearerMiddleware(deps.Auth), auth.RequireAdmin(deps.Auth))
+		knowledgebase.RegisterRoutes(knowledgeBases, knowledgeBaseHandler)
+		if deps.KnowledgeBaseTrial != nil {
+			trialHandler, err := knowledgebase.NewTrialHandler(deps.KnowledgeBaseTrial)
+			if err != nil {
+				return nil, fmt.Errorf("create knowledge base trial handler: %w", err)
+			}
+			knowledgebase.RegisterTrialRoutes(knowledgeBases, trialHandler)
+		}
+	}
+
+	if deps.KnowledgeDocument != nil {
+		documents := router.Group("/api/v1/knowledge-bases/:knowledgeBaseID/documents")
+		documents.Use(auth.BearerMiddleware(deps.Auth), auth.RequireAdmin(deps.Auth))
+		documentHandler, err := knowledgedocument.NewHandler(deps.KnowledgeDocument)
+		if err != nil {
+			return nil, fmt.Errorf("create knowledge document handler: %w", err)
+		}
+		knowledgedocument.RegisterRoutes(documents, documentHandler)
+	}
+
+	if deps.Capability != nil {
+		capabilityHandler, err := capability.NewHandler(deps.Capability)
+		if err != nil {
+			return nil, fmt.Errorf("create RAG capability handler: %w", err)
+		}
+		capabilities := router.Group("/api/v1/rag/capabilities")
+		capabilities.Use(auth.BearerMiddleware(deps.Auth), auth.RequireAdmin(deps.Auth))
+		capability.RegisterRoutes(capabilities, capabilityHandler)
+	}
 
 	if cfg.Environment == config.EnvironmentDev && cfg.Swagger.Enabled {
 		registerSwaggerUI(router)

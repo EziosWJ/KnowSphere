@@ -37,8 +37,24 @@ class PostgresRetrievalRepository:
                             AND document_index.version = document.active_index_version
                            WHERE document.knowledge_base_id = index_version.knowledge_base_id
                              AND document.status = 'indexed'
+                             AND document_index.status = 'indexed'
                              AND document_index.knowledge_base_index_version = index_version.version
-                       ), '[]'::jsonb) AS active_document_version_keys
+                       ), '[]'::jsonb) AS active_document_version_keys,
+                       COALESCE((
+                           SELECT jsonb_object_agg(
+                               document.document_id || ':' || document.active_index_version,
+                               document_index.published_claim_token
+                           )
+                           FROM rag.document document
+                           JOIN rag.document_index_version document_index
+                             ON document_index.document_id = document.document_id
+                            AND document_index.version = document.active_index_version
+                           WHERE document.knowledge_base_id = index_version.knowledge_base_id
+                             AND document.status = 'indexed'
+                             AND document_index.status = 'indexed'
+                             AND document_index.knowledge_base_index_version = index_version.version
+                             AND document_index.published_claim_token IS NOT NULL
+                       ), '{}'::jsonb) AS active_document_claim_tokens
                 FROM rag.knowledge_base_index_version index_version
                 JOIN rag.knowledge_base kb ON kb.knowledge_base_id = index_version.knowledge_base_id
                 JOIN rag.rag_profile profile
@@ -63,6 +79,9 @@ class PostgresRetrievalRepository:
                 generation_config=_json_object(row["generation_config"]),
                 active_document_version_keys=tuple(
                     _json_list(row["active_document_version_keys"])
+                ),
+                active_document_claim_tokens=_json_string_map(
+                    row["active_document_claim_tokens"]
                 ),
             )
             for row in rows
@@ -130,4 +149,14 @@ def _json_list(value: Any) -> list[str]:
         value = json.loads(value)
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise ValueError("数据库 JSONB 字段必须为字符串数组")
+    return value
+
+
+def _json_string_map(value: Any) -> dict[str, str]:
+    if isinstance(value, str):
+        value = json.loads(value)
+    if not isinstance(value, dict) or not all(
+        isinstance(key, str) and isinstance(item, str) for key, item in value.items()
+    ):
+        raise ValueError("数据库 JSONB 字段必须为字符串映射")
     return value

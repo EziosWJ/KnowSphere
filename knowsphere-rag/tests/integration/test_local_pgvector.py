@@ -27,6 +27,27 @@ def test_migration_creates_only_rag_schema_and_default_profile() -> None:
             assert cursor.fetchone() == ("1024",)
             cursor.execute("SELECT to_regclass('rag.haystack_documents')")
             assert cursor.fetchone() == ("rag.haystack_documents",)
+            cursor.execute("SELECT version_num FROM rag.alembic_version")
+            assert cursor.fetchone() == ("20260818_0012",)
+            cursor.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'rag' AND table_name = 'index_job' "
+                "AND column_name IN ('error_stage', 'error_message', 'lease_expires_at', 'last_claimed_by', 'claim_token') "
+                "ORDER BY column_name"
+            )
+            assert cursor.fetchall() == [
+                ("claim_token",),
+                ("error_message",),
+                ("error_stage",),
+                ("last_claimed_by",),
+                ("lease_expires_at",),
+            ]
+            cursor.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'rag' AND table_name = 'document_index_version' "
+                "AND column_name = 'published_claim_token'"
+            )
+            assert cursor.fetchall() == [("published_claim_token",)]
             cursor.execute(
                 "SELECT indexdef FROM pg_indexes WHERE schemaname = 'rag' "
                 "AND indexname = 'ix_haystack_documents_embedding_hnsw'"

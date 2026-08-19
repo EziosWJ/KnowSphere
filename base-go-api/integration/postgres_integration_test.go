@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -22,13 +23,16 @@ import (
 	"time"
 
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/app"
+	"github.com/EziosWJ/base-project-golang/base-go-api/internal/audit"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/auth"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/config"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/dept"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/dictionary"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/filemgmt"
+	"github.com/EziosWJ/base-project-golang/base-go-api/internal/knowledgedocument"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/logmgmt"
 	platformdatabase "github.com/EziosWJ/base-project-golang/base-go-api/internal/platform/database"
+	"github.com/EziosWJ/base-project-golang/base-go-api/internal/ragclient"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/rbac"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/sysconfig"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/usermgmt"
@@ -52,6 +56,312 @@ func TestPostgresMigrationsUseEphemeralDatabase(t *testing.T) {
 	runMigrations(t, root, database.dsn)
 	database.assertGooseSchemaVersionTable(t)
 	verifyDatabaseReadiness(t, database.dsn)
+}
+
+func TestKnowledgeDocumentStatusProjectionPersistsQueuedSucceededAndFailed(t *testing.T) {
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skip("Docker is required for PostgreSQL integration tests")
+	}
+	temporary := startPostgres(t)
+	runMigrations(t, projectRoot(t), temporary.dsn)
+	database := openTemporaryDatabase(t, temporary.dsn)
+	defer func() { _ = database.Close() }()
+
+	const knowledgeBaseID = "kb_projection_integration"
+	const documentID = "doc_projection_integration"
+	if err := database.GORM.Exec(
+		`INSERT INTO knowledge_base (knowledge_base_id, name, status, rag_profile_id, rag_profile_version, sync_status)
+		 VALUES (?, ?, 'active', 'profile_projection', 1, 'succeeded')`,
+		knowledgeBaseID, "状态投影集成测试",
+	).Error; err != nil {
+		t.Fatalf("insert knowledge base: %v", err)
+	}
+	if err := database.GORM.Exec(
+		`INSERT INTO sys_file (original_name, storage_name, file_size, file_md5, storage_path, status, deleted)
+		 VALUES ('guide.md', 'projection.md', 12, ?, '/tmp/projection.md', 1, 0)`,
+		strings.Repeat("a", 32),
+	).Error; err != nil {
+		t.Fatalf("insert source file: %v", err)
+	}
+	var fileID int64
+	if err := database.GORM.Table("sys_file").Where("storage_path = ?", "/tmp/projection.md").Pluck("id", &fileID).Error; err != nil {
+		t.Fatalf("load source file: %v", err)
+	}
+	if err := database.GORM.Exec(
+		`INSERT INTO knowledge_document (document_id, knowledge_base_id, file_id, original_name, mime_type, file_size, file_md5, metadata, idempotency_key)
+		 VALUES (?, ?, ?, 'guide.md', 'text/markdown', 12, ?, '{}', 'projection-command')`,
+		documentID, knowledgeBaseID, fileID, strings.Repeat("a", 32),
+	).Error; err != nil {
+		t.Fatalf("insert knowledge document: %v", err)
+	}
+
+	repository := knowledgedocument.NewRepository(database.GORM)
+	initial, err := repository.Find(context.Background(), documentID)
+	if err != nil {
+		t.Fatalf("find initial document: %v", err)
+	}
+	if initial.IndexStatus != knowledgedocument.IndexStatusPending {
+		t.Fatalf("initial index status = %q, want pending", initial.IndexStatus)
+	}
+
+	statusClient := &integrationDocumentStatusClient{status: ragclient.DocumentStatus{
+		DocumentID: documentID, KnowledgeBaseID: knowledgeBaseID, Status: knowledgedocument.IndexStatusQueued,
+		IndexVersion: ragclient.IndexVersionStatus{Version: 1, Status: knowledgedocument.IndexStatusQueued},
+		IndexJob:     ragclient.IndexJobStatus{JobID: "job_projection_integration", Status: knowledgedocument.IndexStatusQueued},
+	}}
+	service, err := knowledgedocument.NewService(repository, integrationDocumentFiles{}, statusClient)
+	if err != nil {
+		t.Fatalf("create document service: %v", err)
+	}
+	projected, err := service.Refresh(context.Background(), audit.Metadata{}, knowledgeBaseID, documentID)
+	if err != nil {
+		t.Fatalf("refresh queued projection: %v", err)
+	}
+	if projected.IndexStatus != knowledgedocument.IndexStatusQueued || projected.RAGJobID != "job_projection_integration" {
+		t.Fatalf("queued projection = %#v, want queued/job projection", projected)
+	}
+
+	activeVersion := 2
+	chunkCount := 7
+	statusClient.status = ragclient.DocumentStatus{
+		DocumentID: documentID, KnowledgeBaseID: knowledgeBaseID, Status: knowledgedocument.IndexStatusSucceeded,
+		ActiveIndexVersion: &activeVersion, ActiveChunkCount: &chunkCount,
+		IndexVersion: ragclient.IndexVersionStatus{Version: 2, Status: knowledgedocument.IndexStatusSucceeded, ChunkCount: &chunkCount},
+		IndexJob:     ragclient.IndexJobStatus{JobID: "job_projection_integration", Status: knowledgedocument.IndexStatusSucceeded, Attempts: 1},
+	}
+	projected, err = service.Refresh(context.Background(), audit.Metadata{}, knowledgeBaseID, documentID)
+	if err != nil {
+		t.Fatalf("refresh succeeded projection: %v", err)
+	}
+	if projected.IndexStatus != knowledgedocument.IndexStatusSucceeded || projected.RAGIndexVersion == nil || *projected.RAGIndexVersion != 2 || projected.RAGChunkCount == nil || *projected.RAGChunkCount != 7 {
+		t.Fatalf("succeeded projection = %#v, want succeeded/version2/chunks7", projected)
+	}
+
+	statusClient.status = ragclient.DocumentStatus{
+		DocumentID: documentID, KnowledgeBaseID: knowledgeBaseID, Status: knowledgedocument.IndexStatusFailed,
+		ActiveIndexVersion: &activeVersion,
+		IndexVersion:       ragclient.IndexVersionStatus{Version: 3, Status: knowledgedocument.IndexStatusFailed},
+		IndexJob: ragclient.IndexJobStatus{
+			JobID: "job_projection_failed", Status: knowledgedocument.IndexStatusFailed, Attempts: 3,
+			Error: &ragclient.StatusError{Code: "DOCUMENT_PARSE_FAILED", Stage: "worker", Message: "文档解析失败"},
+		},
+	}
+	projected, err = service.Refresh(context.Background(), audit.Metadata{}, knowledgeBaseID, documentID)
+	if err != nil {
+		t.Fatalf("refresh failed projection: %v", err)
+	}
+	if projected.IndexStatus != knowledgedocument.IndexStatusFailed || projected.SyncErrorStage != "worker" || projected.SyncErrorCode != "DOCUMENT_PARSE_FAILED" || projected.RAGAttempts != 3 {
+		t.Fatalf("failed projection = %#v, want failed/worker/DOCUMENT_PARSE_FAILED/attempt3", projected)
+	}
+}
+
+func TestKnowledgeDocumentReconciliationCandidatesAreBoundedClaimedAndStateSafe(t *testing.T) {
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skip("Docker is required for PostgreSQL integration tests")
+	}
+	temporary := startPostgres(t)
+	runMigrations(t, projectRoot(t), temporary.dsn)
+	database := openTemporaryDatabase(t, temporary.dsn)
+	defer func() { _ = database.Close() }()
+
+	const knowledgeBaseID = "kb_reconcile_integration"
+	if err := database.GORM.Exec(
+		`INSERT INTO knowledge_base (knowledge_base_id, name, status, rag_profile_id, rag_profile_version, sync_status)
+		 VALUES (?, ?, 'active', 'profile_reconcile', 1, 'succeeded')`,
+		knowledgeBaseID, "对账租约集成测试",
+	).Error; err != nil {
+		t.Fatalf("insert knowledge base: %v", err)
+	}
+	for index, status := range []string{knowledgedocument.IndexStatusPending, knowledgedocument.IndexStatusQueued, knowledgedocument.IndexStatusRunning} {
+		filePath := fmt.Sprintf("/tmp/reconcile-%d.md", index)
+		if err := database.GORM.Exec(
+			`INSERT INTO sys_file (original_name, storage_name, file_size, file_md5, storage_path, status, deleted)
+			 VALUES (?, ?, 12, ?, ?, 1, 0)`,
+			fmt.Sprintf("reconcile-%d.md", index), fmt.Sprintf("reconcile-%d.md", index), strings.Repeat(string(rune('a'+index)), 32), filePath,
+		).Error; err != nil {
+			t.Fatalf("insert source file %d: %v", index, err)
+		}
+		var fileID int64
+		if err := database.GORM.Table("sys_file").Where("storage_path = ?", filePath).Pluck("id", &fileID).Error; err != nil {
+			t.Fatalf("load source file %d: %v", index, err)
+		}
+		if err := database.GORM.Exec(
+			`INSERT INTO knowledge_document (document_id, knowledge_base_id, file_id, original_name, mime_type, file_size, file_md5, index_status, metadata, idempotency_key)
+			 VALUES (?, ?, ?, ?, 'text/markdown', 12, ?, ?, '{}', ?)`,
+			fmt.Sprintf("doc_reconcile_%d", index), knowledgeBaseID, fileID, fmt.Sprintf("reconcile-%d.md", index), strings.Repeat(string(rune('a'+index)), 32), status, fmt.Sprintf("reconcile-%d", index),
+		).Error; err != nil {
+			t.Fatalf("insert knowledge document %d: %v", index, err)
+		}
+	}
+
+	repository := knowledgedocument.NewRepository(database.GORM)
+	now := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
+	candidates, err := repository.ListReconciliationCandidates(context.Background(), now, 2)
+	if err != nil {
+		t.Fatalf("ListReconciliationCandidates() error = %v", err)
+	}
+	if len(candidates) != 2 {
+		t.Fatalf("candidate count = %d, want bounded batch of 2", len(candidates))
+	}
+	claimed, err := repository.ClaimReconciliation(context.Background(), candidates[0].DocumentID, "reconcile-integration-1", now, now.Add(time.Minute))
+	if err != nil || !claimed {
+		t.Fatalf("first ClaimReconciliation() = (%v, %v), want true", claimed, err)
+	}
+	claimed, err = repository.ClaimReconciliation(context.Background(), candidates[0].DocumentID, "reconcile-integration-2", now, now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("second ClaimReconciliation() error = %v", err)
+	}
+	if claimed {
+		t.Fatal("second ClaimReconciliation() = true, want concurrent claim rejected")
+	}
+
+	if err := repository.ReleaseReconciliation(context.Background(), candidates[0].DocumentID, "reconcile-integration-1", now.Add(time.Minute)); err != nil {
+		t.Fatalf("ReleaseReconciliation() error = %v", err)
+	}
+	readyNow, err := repository.ListReconciliationCandidates(context.Background(), now, 10)
+	if err != nil {
+		t.Fatalf("ListReconciliationCandidates() during backoff error = %v", err)
+	}
+	if len(readyNow) != 2 {
+		t.Fatalf("candidate count during backoff = %d, want two unclaimed documents", len(readyNow))
+	}
+	for _, candidate := range readyNow {
+		if candidate.DocumentID == candidates[0].DocumentID {
+			t.Fatalf("claimed document %s returned before lease expiry", candidate.DocumentID)
+		}
+	}
+	recovered, err := repository.ListReconciliationCandidates(context.Background(), now.Add(2*time.Minute), 10)
+	if err != nil {
+		t.Fatalf("ListReconciliationCandidates() after lease expiry error = %v", err)
+	}
+	var recoveredClaim bool
+	for _, candidate := range recovered {
+		if candidate.DocumentID == candidates[0].DocumentID {
+			recoveredClaim, err = repository.ClaimReconciliation(
+				context.Background(), candidate.DocumentID, "reconcile-restarted-process", now.Add(2*time.Minute), now.Add(3*time.Minute),
+			)
+			if err != nil {
+				t.Fatalf("ClaimReconciliation() after restart error = %v", err)
+			}
+			break
+		}
+	}
+	if !recoveredClaim {
+		t.Fatal("expired reconciliation lease was not recoverable by a restarted process")
+	}
+
+	value, err := repository.MarkRefreshed(context.Background(), "doc_reconcile_1", ragclient.DocumentStatus{
+		DocumentID: "doc_reconcile_1", KnowledgeBaseID: knowledgeBaseID,
+		Status:       knowledgedocument.IndexStatusQueued,
+		IndexVersion: ragclient.IndexVersionStatus{Version: 1, Status: knowledgedocument.IndexStatusRunning},
+		IndexJob:     ragclient.IndexJobStatus{Status: knowledgedocument.IndexStatusRunning, JobID: "job_reconcile_1"},
+	}, now)
+	if err != nil {
+		t.Fatalf("MarkRefreshed(running) error = %v", err)
+	}
+	if value.IndexStatus != knowledgedocument.IndexStatusRunning || value.RAGTargetIndexVersion == nil || *value.RAGTargetIndexVersion != 1 {
+		t.Fatalf("execution projection = %#v, want running/target-version1 from index job", value)
+	}
+	activeVersion := 1
+	activeChunks := 4
+	value, err = repository.MarkRefreshed(context.Background(), "doc_reconcile_1", ragclient.DocumentStatus{
+		DocumentID: "doc_reconcile_1", KnowledgeBaseID: knowledgeBaseID,
+		Status:             knowledgedocument.IndexStatusSucceeded,
+		ActiveIndexVersion: &activeVersion, ActiveChunkCount: &activeChunks,
+		IndexVersion: ragclient.IndexVersionStatus{Version: 1, Status: knowledgedocument.IndexStatusSucceeded, ChunkCount: &activeChunks},
+		IndexJob:     ragclient.IndexJobStatus{Status: knowledgedocument.IndexStatusSucceeded, JobID: "job_reconcile_1"},
+	}, now.Add(time.Second))
+	if err != nil {
+		t.Fatalf("MarkRefreshed(v1 succeeded) error = %v", err)
+	}
+	if value.IndexStatus != knowledgedocument.IndexStatusSucceeded || value.RAGTargetIndexVersion == nil || *value.RAGTargetIndexVersion != 1 {
+		t.Fatalf("v1 projection = %#v, want succeeded/target-version1", value)
+	}
+
+	value, err = repository.MarkRefreshed(context.Background(), "doc_reconcile_1", ragclient.DocumentStatus{
+		DocumentID: "doc_reconcile_1", KnowledgeBaseID: knowledgeBaseID,
+		Status:             knowledgedocument.IndexStatusQueued,
+		ActiveIndexVersion: &activeVersion, ActiveChunkCount: &activeChunks,
+		IndexVersion: ragclient.IndexVersionStatus{Version: 2, Status: knowledgedocument.IndexStatusQueued},
+		IndexJob:     ragclient.IndexJobStatus{Status: knowledgedocument.IndexStatusQueued, JobID: "job_reconcile_2"},
+	}, now.Add(2*time.Second))
+	if err != nil {
+		t.Fatalf("MarkRefreshed(v2 queued) error = %v", err)
+	}
+	if value.IndexStatus != knowledgedocument.IndexStatusQueued || value.RAGTargetIndexVersion == nil || *value.RAGTargetIndexVersion != 2 {
+		t.Fatalf("v2 queued projection = %#v, want queued/target-version2", value)
+	}
+
+	value, err = repository.MarkRefreshed(context.Background(), "doc_reconcile_1", ragclient.DocumentStatus{
+		DocumentID: "doc_reconcile_1", KnowledgeBaseID: knowledgeBaseID,
+		Status:             knowledgedocument.IndexStatusQueued,
+		ActiveIndexVersion: &activeVersion, ActiveChunkCount: &activeChunks,
+		IndexVersion: ragclient.IndexVersionStatus{Version: 2, Status: knowledgedocument.IndexStatusRunning},
+		IndexJob:     ragclient.IndexJobStatus{Status: knowledgedocument.IndexStatusRunning, JobID: "job_reconcile_2"},
+	}, now.Add(3*time.Second))
+	if err != nil {
+		t.Fatalf("MarkRefreshed(v2 running) error = %v", err)
+	}
+	if value.IndexStatus != knowledgedocument.IndexStatusRunning {
+		t.Fatalf("v2 running projection = %#v, want running", value)
+	}
+
+	value, err = repository.MarkRefreshed(context.Background(), "doc_reconcile_1", ragclient.DocumentStatus{
+		DocumentID: "doc_reconcile_1", KnowledgeBaseID: knowledgeBaseID,
+		Status:             knowledgedocument.IndexStatusSucceeded,
+		ActiveIndexVersion: &activeVersion, ActiveChunkCount: &activeChunks,
+		IndexVersion: ragclient.IndexVersionStatus{Version: 2, Status: knowledgedocument.IndexStatusFailed},
+		IndexJob: ragclient.IndexJobStatus{
+			Status: knowledgedocument.IndexStatusFailed, JobID: "job_reconcile_2", Attempts: 2,
+			Error: &ragclient.StatusError{Code: "INDEX_FAILED", Stage: "worker", Message: "索引失败"},
+		},
+	}, now.Add(4*time.Second))
+	if err != nil {
+		t.Fatalf("MarkRefreshed(v2 failed) error = %v", err)
+	}
+	if value.IndexStatus != knowledgedocument.IndexStatusFailed || value.RAGTargetIndexVersion == nil || *value.RAGTargetIndexVersion != 2 {
+		t.Fatalf("v2 failed projection = %#v, want failed/target-version2", value)
+	}
+
+	value, err = repository.MarkRefreshed(context.Background(), "doc_reconcile_1", ragclient.DocumentStatus{
+		DocumentID: "doc_reconcile_1", KnowledgeBaseID: knowledgeBaseID,
+		Status:             knowledgedocument.IndexStatusSucceeded,
+		ActiveIndexVersion: &activeVersion, ActiveChunkCount: &activeChunks,
+		IndexVersion: ragclient.IndexVersionStatus{Version: 1, Status: knowledgedocument.IndexStatusSucceeded, ChunkCount: &activeChunks},
+		IndexJob:     ragclient.IndexJobStatus{Status: knowledgedocument.IndexStatusSucceeded, JobID: "job_reconcile_1"},
+	}, now.Add(5*time.Second))
+	if err != nil {
+		t.Fatalf("MarkRefreshed(stale v1 succeeded) error = %v", err)
+	}
+	if value.IndexStatus != knowledgedocument.IndexStatusFailed || value.RAGTargetIndexVersion == nil || *value.RAGTargetIndexVersion != 2 {
+		t.Fatalf("stale v1 projection = %#v, want unchanged v2 failed state", value)
+	}
+}
+
+type integrationDocumentStatusClient struct {
+	status ragclient.DocumentStatus
+}
+
+func (c *integrationDocumentStatusClient) UploadDocument(context.Context, ragclient.DocumentUpload) (ragclient.DocumentProjection, error) {
+	return ragclient.DocumentProjection{}, nil
+}
+
+func (c *integrationDocumentStatusClient) GetDocumentStatus(context.Context, string, string) (ragclient.DocumentStatus, error) {
+	return c.status, nil
+}
+
+type integrationDocumentFiles struct{}
+
+func (integrationDocumentFiles) UploadReader(context.Context, filemgmt.AuditMetadata, string, string, int64, io.Reader, string, string) (filemgmt.File, error) {
+	return filemgmt.File{}, nil
+}
+
+func (integrationDocumentFiles) Open(context.Context, int64, bool) (filemgmt.FileResource, error) {
+	return filemgmt.FileResource{}, nil
+}
+
+func (integrationDocumentFiles) Delete(context.Context, filemgmt.AuditMetadata, int64) error {
+	return nil
 }
 
 func TestAuthContractUsesPostgresSessions(t *testing.T) {

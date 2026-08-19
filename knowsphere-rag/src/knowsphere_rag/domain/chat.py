@@ -21,6 +21,7 @@ class ChatResult:
     status: str
     answer: str
     citations: list[Citation]
+    reranker_degraded: bool
     usage: dict[str, Any]
     timings_ms: dict[str, float]
     finish_reason: str

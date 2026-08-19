@@ -59,6 +59,8 @@ def _openai_component_kwargs(
     endpoint: ModelEndpointSettings,
     settings: ModelSettings,
     http_transport: httpx.BaseTransport | httpx.AsyncBaseTransport | None = None,
+    *,
+    max_retries: int | None = None,
 ) -> dict[str, Any]:
     if not endpoint.model:
         raise ValueError("模型未配置 model")
@@ -75,7 +77,7 @@ def _openai_component_kwargs(
         "model": endpoint.model,
         "api_base_url": _openai_base_url(endpoint),
         "timeout": settings.timeout_seconds,
-        "max_retries": endpoint.max_retries,
+        "max_retries": endpoint.max_retries if max_retries is None else max_retries,
         "http_client_kwargs": http_client_kwargs,
     }
 
@@ -182,7 +184,7 @@ class HaystackPipelineFactory:
         if self._models.chat.base_url and self._models.chat.model:
             rewrite_generator = OpenAIChatGenerator(
                 **_openai_component_kwargs(
-                    self._models.chat, self._models, self._http_transport
+                    self._models.chat, self._models, self._http_transport, max_retries=0
                 )
             )
         pipeline.add_component("query_rewrite", QueryRewriteComponent(rewrite_generator))
@@ -213,7 +215,7 @@ class HaystackPipelineFactory:
         pipeline.add_component("answer_prompt", AnswerPromptComponent())
         answer_generator = (
             OpenAIChatGenerator(
-                **_openai_component_kwargs(chat, self._models, self._http_transport)
+                **_openai_component_kwargs(chat, self._models, self._http_transport, max_retries=0)
             )
             if chat.base_url and chat.model
             else UnavailableChatGenerator()

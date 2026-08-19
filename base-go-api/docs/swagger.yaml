@@ -131,6 +131,14 @@ definitions:
       message:
         type: string
     type: object
+  capability.capabilityEnvelope:
+    properties:
+      code:
+        type: integer
+      data: {}
+      message:
+        type: string
+    type: object
   dept.ApiEnvelope:
     properties:
       code:
@@ -243,6 +251,131 @@ definitions:
       businessModule:
         type: string
       remark:
+        type: string
+    type: object
+  knowledgebase.apiEnvelope:
+    properties:
+      code:
+        type: integer
+      data: {}
+      message:
+        type: string
+    type: object
+  knowledgebase.request:
+    properties:
+      description:
+        type: string
+      name:
+        type: string
+      ragProfileId:
+        type: string
+      ragProfileVersion:
+        type: integer
+    type: object
+  knowledgebase.trialEnvelope:
+    properties:
+      code:
+        type: integer
+      data: {}
+      message:
+        type: string
+    type: object
+  knowledgebase.trialRequest:
+    properties:
+      debug:
+        type: boolean
+      knowledgeBaseIds:
+        items:
+          type: string
+        type: array
+      metadataFilter:
+        additionalProperties: {}
+        type: object
+      query:
+        type: string
+    type: object
+  knowledgedocument.Document:
+    properties:
+      createdAt:
+        type: string
+      documentId:
+        type: string
+      fileId:
+        type: integer
+      fileSize:
+        type: integer
+      indexStatus:
+        type: string
+      knowledgeBaseId:
+        type: string
+      lastRefreshedAt:
+        type: string
+      mimeType:
+        type: string
+      originalName:
+        type: string
+      ragAttempts:
+        type: integer
+      ragChunkCount:
+        type: integer
+      ragFinishedAt:
+        type: string
+      ragIndexVersion:
+        type: integer
+      ragJobId:
+        type: string
+      ragQueuedAt:
+        type: string
+      ragStartedAt:
+        type: string
+      status:
+        type: string
+      syncErrorCode:
+        type: string
+      syncErrorMessage:
+        type: string
+      syncErrorStage:
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  knowledgedocument.Page:
+    properties:
+      page:
+        type: integer
+      pageSize:
+        type: integer
+      records:
+        items:
+          $ref: '#/definitions/knowledgedocument.Document'
+        type: array
+      total:
+        type: integer
+    type: object
+  knowledgedocument.apiEnvelope:
+    properties:
+      code:
+        type: integer
+      data: {}
+      message:
+        type: string
+    type: object
+  knowledgedocument.documentPageResponseEnvelope:
+    properties:
+      code:
+        type: integer
+      data:
+        $ref: '#/definitions/knowledgedocument.Page'
+      message:
+        type: string
+    type: object
+  knowledgedocument.documentResponseEnvelope:
+    properties:
+      code:
+        type: integer
+      data:
+        $ref: '#/definitions/knowledgedocument.Document'
+      message:
         type: string
     type: object
   logmgmt.ApiEnvelope:
@@ -2578,6 +2711,575 @@ paths:
       summary: 用户分页
       tags:
       - 用户管理
+  /api/v1/knowledge-bases:
+    get:
+      parameters:
+      - description: 页码
+        in: query
+        name: page
+        type: integer
+      - description: 每页条数
+        in: query
+        name: pageSize
+        type: integer
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+      security:
+      - BearerAuth: []
+      summary: 产品知识库列表
+      tags:
+      - 知识库管理
+    post:
+      parameters:
+      - description: 知识库
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/knowledgebase.request'
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+      security:
+      - BearerAuth: []
+      summary: 创建产品知识库
+      tags:
+      - 知识库管理
+  /api/v1/knowledge-bases/{knowledgeBaseID}:
+    delete:
+      parameters:
+      - description: 知识库 ID
+        in: path
+        name: knowledgeBaseID
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+      security:
+      - BearerAuth: []
+      summary: 删除空产品知识库
+      tags:
+      - 知识库管理
+    get:
+      parameters:
+      - description: 知识库 ID
+        in: path
+        name: knowledgeBaseID
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+      security:
+      - BearerAuth: []
+      summary: 查看产品知识库
+      tags:
+      - 知识库管理
+    put:
+      parameters:
+      - description: 知识库 ID
+        in: path
+        name: knowledgeBaseID
+        required: true
+        type: string
+      - description: 知识库
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/knowledgebase.request'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+      security:
+      - BearerAuth: []
+      summary: 更新产品知识库
+      tags:
+      - 知识库管理
+  /api/v1/knowledge-bases/{knowledgeBaseID}/documents:
+    get:
+      parameters:
+      - description: 知识库 ID
+        in: path
+        name: knowledgeBaseID
+        required: true
+        type: string
+      - description: 页码
+        in: query
+        name: page
+        type: integer
+      - description: 每页条数
+        in: query
+        name: pageSize
+        type: integer
+      - description: 跨服务请求 ID
+        in: header
+        name: X-Request-ID
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/knowledgedocument.documentPageResponseEnvelope'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+      security:
+      - BearerAuth: []
+      summary: 产品知识文档列表
+      tags:
+      - 知识文档管理
+    post:
+      consumes:
+      - multipart/form-data
+      parameters:
+      - description: 知识库 ID
+        in: path
+        name: knowledgeBaseID
+        required: true
+        type: string
+      - description: PDF、DOCX、TXT 或 Markdown 文件
+        in: formData
+        name: file
+        required: true
+        type: file
+      - description: 文档元数据 JSON 对象
+        in: formData
+        name: metadata
+        type: string
+      - description: 幂等键
+        in: header
+        name: Idempotency-Key
+        type: string
+      - description: 跨服务请求 ID
+        in: header
+        name: X-Request-ID
+        type: string
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/knowledgedocument.documentResponseEnvelope'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "413":
+          description: Request Entity Too Large
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+      security:
+      - BearerAuth: []
+      summary: 上传知识文档
+      tags:
+      - 知识文档管理
+  /api/v1/knowledge-bases/{knowledgeBaseID}/documents/{documentID}:
+    delete:
+      parameters:
+      - description: 知识库 ID
+        in: path
+        name: knowledgeBaseID
+        required: true
+        type: string
+      - description: 知识文档 ID
+        in: path
+        name: documentID
+        required: true
+        type: string
+      - description: 跨服务请求 ID
+        in: header
+        name: X-Request-ID
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+      security:
+      - BearerAuth: []
+      summary: 删除知识文档
+      tags:
+      - 知识文档管理
+    get:
+      parameters:
+      - description: 知识库 ID
+        in: path
+        name: knowledgeBaseID
+        required: true
+        type: string
+      - description: 知识文档 ID
+        in: path
+        name: documentID
+        required: true
+        type: string
+      - description: 跨服务请求 ID
+        in: header
+        name: X-Request-ID
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/knowledgedocument.documentResponseEnvelope'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+      security:
+      - BearerAuth: []
+      summary: 查看产品知识文档及索引状态
+      tags:
+      - 知识文档管理
+  /api/v1/knowledge-bases/{knowledgeBaseID}/documents/{documentID}/sync/refresh:
+    post:
+      parameters:
+      - description: 知识库 ID
+        in: path
+        name: knowledgeBaseID
+        required: true
+        type: string
+      - description: 知识文档 ID
+        in: path
+        name: documentID
+        required: true
+        type: string
+      - description: 跨服务请求 ID
+        in: header
+        name: X-Request-ID
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/knowledgedocument.documentResponseEnvelope'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+      security:
+      - BearerAuth: []
+      summary: 刷新知识文档索引状态投影
+      tags:
+      - 知识文档管理
+  /api/v1/knowledge-bases/{knowledgeBaseID}/documents/{documentID}/sync/retry:
+    post:
+      parameters:
+      - description: 知识库 ID
+        in: path
+        name: knowledgeBaseID
+        required: true
+        type: string
+      - description: 知识文档 ID
+        in: path
+        name: documentID
+        required: true
+        type: string
+      - description: 跨服务请求 ID
+        in: header
+        name: X-Request-ID
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/knowledgedocument.documentResponseEnvelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/knowledgedocument.apiEnvelope'
+      security:
+      - BearerAuth: []
+      summary: 重试知识文档索引提交
+      tags:
+      - 知识文档管理
+  /api/v1/knowledge-bases/{knowledgeBaseID}/sync/retry:
+    post:
+      parameters:
+      - description: 知识库 ID
+        in: path
+        name: knowledgeBaseID
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/knowledgebase.apiEnvelope'
+      security:
+      - BearerAuth: []
+      summary: 重试知识库同步
+      tags:
+      - 知识库管理
+  /api/v1/knowledge-bases/chat:
+    post:
+      parameters:
+      - description: 知识库试问
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/knowledgebase.trialRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/knowledgebase.trialEnvelope'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/knowledgebase.trialEnvelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/knowledgebase.trialEnvelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/knowledgebase.trialEnvelope'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/knowledgebase.trialEnvelope'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/knowledgebase.trialEnvelope'
+        "504":
+          description: Gateway Timeout
+          schema:
+            $ref: '#/definitions/knowledgebase.trialEnvelope'
+      security:
+      - BearerAuth: []
+      summary: 知识库非流式试问
+      tags:
+      - 知识库试问
+  /api/v1/rag/capabilities:
+    get:
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/capability.capabilityEnvelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/capability.capabilityEnvelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/capability.capabilityEnvelope'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/capability.capabilityEnvelope'
+      security:
+      - BearerAuth: []
+      summary: 读取 RAG 能力状态
+      tags:
+      - RAG 能力
 securityDefinitions:
   BearerAuth:
     in: header

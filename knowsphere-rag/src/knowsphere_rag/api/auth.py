@@ -4,15 +4,21 @@ from __future__ import annotations
 
 import hmac
 
-from fastapi import Request, status
+from fastapi import Depends, Request, status
+from fastapi.security import APIKeyHeader
 
 from knowsphere_rag.api.errors import ApiError
 
 
-async def require_internal_api_key(request: Request) -> None:
+internal_api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+
+
+async def require_internal_api_key(
+    request: Request,
+    provided_key: str | None = Depends(internal_api_key_header),
+) -> None:
     expected_key = request.app.state.settings.security.internal_api_key
-    provided_key = request.headers.get("X-API-Key")
-    if not expected_key:
+    if not expected_key or not expected_key.strip():
         raise ApiError(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             code="INTERNAL_API_KEY_NOT_CONFIGURED",
@@ -26,4 +32,3 @@ async def require_internal_api_key(request: Request) -> None:
             message="无效的 API Key",
             stage="authentication",
         )
-

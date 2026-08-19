@@ -43,6 +43,47 @@ class _Repository:
         self.names.add(stored.name)
         return stored
 
+    async def register(self, knowledge_base: KnowledgeBase) -> tuple[KnowledgeBase, bool]:
+        existing = self.items.get(knowledge_base.knowledge_base_id)
+        if existing is not None:
+            if (
+                existing.name != knowledge_base.name
+                or existing.description != knowledge_base.description
+                or existing.default_rag_profile != knowledge_base.default_rag_profile
+            ):
+                raise KnowledgeBaseConflictError
+            return existing, False
+        if knowledge_base.name in self.names:
+            raise KnowledgeBaseConflictError
+        now = datetime.now(UTC)
+        stored = KnowledgeBase(
+            knowledge_base_id=knowledge_base.knowledge_base_id,
+            name=knowledge_base.name,
+            description=knowledge_base.description,
+            status=knowledge_base.status,
+            default_rag_profile=knowledge_base.default_rag_profile,
+            created_at=now,
+            updated_at=now,
+        )
+        self.items[stored.knowledge_base_id] = stored
+        self.names.add(stored.name)
+        return stored, True
+
+    async def update(self, knowledge_base: KnowledgeBase) -> KnowledgeBase:
+        if knowledge_base.knowledge_base_id not in self.items:
+            raise KeyError(knowledge_base.knowledge_base_id)
+        stored = KnowledgeBase(
+            knowledge_base_id=knowledge_base.knowledge_base_id,
+            name=knowledge_base.name,
+            description=knowledge_base.description,
+            status=knowledge_base.status,
+            default_rag_profile=knowledge_base.default_rag_profile,
+            created_at=self.items[knowledge_base.knowledge_base_id].created_at,
+            updated_at=datetime.now(UTC),
+        )
+        self.items[stored.knowledge_base_id] = stored
+        return stored
+
     async def get(self, knowledge_base_id: str) -> KnowledgeBase | None:
         return self.items.get(knowledge_base_id)
 
@@ -123,3 +164,50 @@ async def test_internal_api_key_and_error_contract_are_enforced() -> None:
         },
     }
 
+
+async def test_upstream_id_registration_is_idempotent_and_rejects_content_conflict() -> None:
+    async with _client() as client:
+        payload = {
+            "knowledge_base_id": "kb_01J5P1D5UPSTREAM0000000000",
+            "name": "上游注册库",
+            "description": "由 Go 产品层拥有",
+        }
+        first = await client.post(
+            "/v1/knowledge-bases", headers={"X-API-Key": "test-key"}, json=payload
+        )
+        same = await client.post(
+            "/v1/knowledge-bases", headers={"X-API-Key": "test-key"}, json=payload
+        )
+        conflict = await client.post(
+            "/v1/knowledge-bases",
+            headers={"X-API-Key": "test-key"},
+            json={**payload, "description": "内容已改变"},
+        )
+
+    assert first.status_code == 201
+    assert first.json()["knowledge_base_id"] == payload["knowledge_base_id"]
+    assert same.status_code == 200
+    assert same.json()["knowledge_base_id"] == payload["knowledge_base_id"]
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "KNOWLEDGE_BASE_CONFLICT"
+
+
+async def test_upstream_projection_can_be_updated_by_stable_id() -> None:
+    async with _client() as client:
+        payload = {
+            "knowledge_base_id": "kb_01J5P1D5UPDATE00000000000",
+            "name": "待更新库",
+        }
+        created = await client.post(
+            "/v1/knowledge-bases", headers={"X-API-Key": "test-key"}, json=payload
+        )
+        updated = await client.put(
+            f"/v1/knowledge-bases/{payload['knowledge_base_id']}",
+            headers={"X-API-Key": "test-key"},
+            json={"name": "已更新库", "description": "最新描述"},
+        )
+
+    assert created.status_code == 201
+    assert updated.status_code == 200
+    assert updated.json()["name"] == "已更新库"
+    assert updated.json()["description"] == "最新描述"

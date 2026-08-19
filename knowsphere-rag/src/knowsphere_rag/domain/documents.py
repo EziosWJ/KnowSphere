@@ -23,6 +23,7 @@ class Document:
     metadata: dict[str, Any]
     created_at: datetime
     updated_at: datetime
+    idempotency_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -34,6 +35,8 @@ class DocumentIndexVersion:
     status: str
     chunk_count: int | None = None
     knowledge_base_index_version: int = 1
+    created_at: datetime | None = None
+    published_claim_token: str | None = None
 
 
 @dataclass(frozen=True)
@@ -42,6 +45,16 @@ class IndexJob:
     document_id: str
     document_index_version: int
     status: str
+    attempts: int = 0
+    queued_at: datetime | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    error_code: str | None = None
+    error_stage: str | None = None
+    error_message: str | None = None
+    lease_expires_at: datetime | None = None
+    last_claimed_by: str | None = None
+    claim_token: str | None = None
 
 
 @dataclass(frozen=True)
@@ -58,3 +71,22 @@ class DocumentSubmission:
     index_version: DocumentIndexVersion
     job: IndexJob
     created: bool
+
+
+@dataclass(frozen=True)
+class DocumentStatus:
+    """文档及其最新索引版本、任务的可查询执行投影。"""
+
+    document_id: str
+    knowledge_base_id: str
+    filename: str
+    media_type: str
+    content_hash: str
+    status: str
+    active_index_version: int | None
+    active_chunk_count: int | None
+    metadata: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+    index_version: DocumentIndexVersion
+    index_job: IndexJob

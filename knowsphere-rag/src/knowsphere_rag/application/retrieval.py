@@ -43,6 +43,12 @@ class IncompatibleKnowledgeBaseIndexesError(ValueError):
     pass
 
 
+class KnowledgeBaseIndexesUnavailableError(ValueError):
+    def __init__(self, knowledge_base_ids: list[str]) -> None:
+        super().__init__("知识库不存在、未启用或没有可检索的活动文档")
+        self.knowledge_base_ids = knowledge_base_ids
+
+
 class RetrievalService:
     def __init__(
         self,
@@ -72,8 +78,15 @@ class RetrievalService:
 
         started = time.perf_counter()
         indexes = await self._repository.active_indexes(knowledge_base_ids)
-        if len(indexes) != len(set(knowledge_base_ids)):
-            raise ValueError("存在不存在或未启用的知识库")
+        index_by_id = {index.knowledge_base_id: index for index in indexes}
+        unavailable_ids = [
+            knowledge_base_id
+            for knowledge_base_id in dict.fromkeys(knowledge_base_ids)
+            if knowledge_base_id not in index_by_id
+            or not index_by_id[knowledge_base_id].active_document_version_keys
+        ]
+        if unavailable_ids:
+            raise KnowledgeBaseIndexesUnavailableError(unavailable_ids)
         _assert_compatible(indexes)
         profile = indexes[0]
         config = profile.retrieval_config
@@ -193,6 +206,40 @@ def _build_filters(
     document_version_keys = [
         key for index in indexes for key in index.active_document_version_keys
     ]
+    claim_keys: list[str] = []
+    legacy_version_keys: list[str] = []
+    for index in indexes:
+        for version_key in index.active_document_version_keys:
+            claim_token = index.active_document_claim_tokens.get(version_key)
+            if claim_token:
+                claim_keys.append(f"{version_key}:{claim_token}")
+            else:
+                legacy_version_keys.append(version_key)
+    visibility_conditions: list[dict[str, Any]] = []
+    if claim_keys:
+        visibility_conditions.append(
+            {
+                "field": "meta.document_claim_key",
+                "operator": "in",
+                "value": claim_keys,
+            }
+        )
+    if legacy_version_keys:
+        visibility_conditions.append(
+            {
+                "field": "meta.document_version_key",
+                "operator": "in",
+                "value": legacy_version_keys,
+            }
+        )
+    if not visibility_conditions:
+        visibility_conditions.append(
+            {
+                "field": "meta.document_claim_key",
+                "operator": "in",
+                "value": ["__no_active_document__"],
+            }
+        )
     conditions: list[dict[str, Any]] = [
         {
             "field": "meta.knowledge_base_id",
@@ -203,6 +250,10 @@ def _build_filters(
             "field": "meta.document_version_key",
             "operator": "in",
             "value": document_version_keys or ["__no_active_document__"],
+        },
+        {
+            "operator": "OR",
+            "conditions": visibility_conditions,
         },
         {
             "operator": "OR",
