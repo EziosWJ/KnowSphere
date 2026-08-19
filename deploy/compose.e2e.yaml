@@ -1,0 +1,223 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-knowsphere_e2e}
+      POSTGRES_USER: ${POSTGRES_USER:-base_go_api}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make init-env and set POSTGRES_PASSWORD}
+    ports:
+      - "${HOST_BIND_ADDRESS:-127.0.0.1}:${E2E_POSTGRES_PORT:-15433}:5432"
+    volumes:
+      - knowsphere_e2e_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  mock-models:
+    image: python:3.12-slim-bookworm
+    environment:
+      MOCK_HOST: 0.0.0.0
+      MOCK_PORT: 9000
+    volumes:
+      - ./e2e/mock_models.py:/opt/knowsphere/mock_models.py:ro
+    command: ["python", "/opt/knowsphere/mock_models.py"]
+    ports:
+      - "${HOST_BIND_ADDRESS:-127.0.0.1}:${E2E_MOCK_PORT:-19090}:9000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/health')"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+    restart: unless-stopped
+
+  rag-migrate:
+    build:
+      context: ../knowsphere-rag
+    environment:
+      APP_ENV: dev
+      RAG_DATABASE__URL: postgresql://postgres:5432/${POSTGRES_DB:-knowsphere_e2e}?sslmode=disable
+      RAG_DATABASE__USERNAME: ${POSTGRES_USER:-base_go_api}
+      RAG_DATABASE__PASSWORD: ${POSTGRES_PASSWORD:?run make init-env and set POSTGRES_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+
+  rag-api:
+    build:
+      context: ../knowsphere-rag
+    environment:
+      APP_ENV: dev
+      RAG_DATABASE__URL: postgresql://postgres:5432/${POSTGRES_DB:-knowsphere_e2e}?sslmode=disable
+      RAG_DATABASE__USERNAME: ${POSTGRES_USER:-base_go_api}
+      RAG_DATABASE__PASSWORD: ${POSTGRES_PASSWORD:?run make init-env and set POSTGRES_PASSWORD}
+      RAG_DATABASE__QUERY_TIMEOUT_SECONDS: 5
+      RAG_INTERNAL_API_KEY: ${RAG_INTERNAL_API_KEY:?run make init-env and set RAG_INTERNAL_API_KEY}
+      RAG_MODELS__EMBEDDING__BASE_URL: http://mock-models:9000
+      RAG_MODELS__EMBEDDING__MODEL: mock-embedding
+      RAG_MODELS__EMBEDDING__API_KEY: mock-model-key
+      RAG_MODELS__EMBEDDING__HEALTH_URL: http://mock-models:9000/health
+      RAG_MODELS__RERANKER__BASE_URL: http://mock-models:9000
+      RAG_MODELS__RERANKER__MODEL: mock-reranker
+      RAG_MODELS__RERANKER__API_KEY: mock-model-key
+      RAG_MODELS__RERANKER__HEALTH_URL: http://mock-models:9000/health
+      RAG_MODELS__CHAT__BASE_URL: http://mock-models:9000
+      RAG_MODELS__CHAT__MODEL: mock-chat
+      RAG_MODELS__CHAT__API_KEY: mock-model-key
+      RAG_MODELS__CHAT__HEALTH_URL: http://mock-models:9000/health
+      RAG_MODELS__TIMEOUT_SECONDS: ${RAG_MODEL_TIMEOUT_SECONDS:-10}
+      RAG_MODELS__HEALTH_TIMEOUT_SECONDS: ${RAG_MODEL_HEALTH_TIMEOUT_SECONDS:-2}
+      RAG_INDEXING__WORKER_NAME: ${RAG_WORKER_NAME:-t9-e2e-worker}
+      RAG_INDEXING__WORKER_HEARTBEAT_TIMEOUT_SECONDS: ${RAG_WORKER_HEARTBEAT_TIMEOUT_SECONDS:-5}
+      RAG_INDEXING__WORKER_LEASE_SECONDS: ${RAG_WORKER_LEASE_SECONDS:-3}
+      RAG_INDEXING__WORKER_LEASE_RENEW_INTERVAL_SECONDS: ${RAG_WORKER_LEASE_RENEW_INTERVAL_SECONDS:-1}
+      RAG_INDEXING__WORKER_MAX_ATTEMPTS: ${RAG_WORKER_MAX_ATTEMPTS:-3}
+    depends_on:
+      mock-models:
+        condition: service_healthy
+      rag-migrate:
+        condition: service_completed_successfully
+    ports:
+      - "${HOST_BIND_ADDRESS:-127.0.0.1}:${E2E_RAG_PORT:-18101}:8100"
+    volumes:
+      - knowsphere_e2e_rag_documents:/var/lib/knowsphere-rag/documents
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/ready')"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  rag-worker:
+    build:
+      context: ../knowsphere-rag
+    environment:
+      APP_ENV: dev
+      RAG_DATABASE__URL: postgresql://postgres:5432/${POSTGRES_DB:-knowsphere_e2e}?sslmode=disable
+      RAG_DATABASE__USERNAME: ${POSTGRES_USER:-base_go_api}
+      RAG_DATABASE__PASSWORD: ${POSTGRES_PASSWORD:?run make init-env and set POSTGRES_PASSWORD}
+      RAG_DATABASE__QUERY_TIMEOUT_SECONDS: 5
+      RAG_MODELS__EMBEDDING__BASE_URL: http://mock-models:9000
+      RAG_MODELS__EMBEDDING__MODEL: mock-embedding
+      RAG_MODELS__EMBEDDING__API_KEY: mock-model-key
+      RAG_MODELS__TIMEOUT_SECONDS: ${RAG_MODEL_TIMEOUT_SECONDS:-10}
+      RAG_INDEXING__WORKER_NAME: ${RAG_WORKER_NAME:-t9-e2e-worker}
+      RAG_INDEXING__WORKER_POLL_SECONDS: 0.2
+      RAG_INDEXING__WORKER_LEASE_SECONDS: ${RAG_WORKER_LEASE_SECONDS:-3}
+      RAG_INDEXING__WORKER_LEASE_RENEW_INTERVAL_SECONDS: ${RAG_WORKER_LEASE_RENEW_INTERVAL_SECONDS:-1}
+      RAG_INDEXING__WORKER_MAX_ATTEMPTS: ${RAG_WORKER_MAX_ATTEMPTS:-3}
+      RAG_INDEXING__WORKER_HEARTBEAT_TIMEOUT_SECONDS: ${RAG_WORKER_HEARTBEAT_TIMEOUT_SECONDS:-5}
+    depends_on:
+      mock-models:
+        condition: service_healthy
+      rag-migrate:
+        condition: service_completed_successfully
+    volumes:
+      - knowsphere_e2e_rag_documents:/var/lib/knowsphere-rag/documents
+    command: ["python", "-m", "knowsphere_rag.worker"]
+    restart: unless-stopped
+
+  seed-incompatible-profile:
+    image: pgvector/pgvector:pg17
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?run make init-env and set POSTGRES_PASSWORD}
+    volumes:
+      - ./e2e/seed-incompatible-profile.sql:/opt/knowsphere/seed-incompatible-profile.sql:ro
+    depends_on:
+      rag-migrate:
+        condition: service_completed_successfully
+    command:
+      ["sh", "-c", "psql -h postgres -U ${POSTGRES_USER:-base_go_api} -d ${POSTGRES_DB:-knowsphere_e2e} -v ON_ERROR_STOP=1 -f /opt/knowsphere/seed-incompatible-profile.sql"]
+    restart: "no"
+
+  go-migrate:
+    build:
+      context: ../base-go-api
+      target: migrate
+    environment:
+      APP_ENV: dev
+      APP_DATABASE__URL: postgres://postgres:5432/${POSTGRES_DB:-knowsphere_e2e}?sslmode=disable
+      APP_DATABASE__USERNAME: ${POSTGRES_USER:-base_go_api}
+      APP_DATABASE__PASSWORD: ${POSTGRES_PASSWORD:?run make init-env and set POSTGRES_PASSWORD}
+      APP_JWT__SECRET: ${APP_JWT__SECRET:?run make init-env and set APP_JWT__SECRET}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["up", "--kind", "all"]
+    restart: "no"
+
+  rag-proxy:
+    image: python:3.12-slim-bookworm
+    environment:
+      RAG_PROXY_TARGET: http://rag-api:8100
+      RAG_PROXY_HOST: 0.0.0.0
+      RAG_PROXY_PORT: 9001
+    volumes:
+      - ./e2e/fault_proxy.py:/opt/knowsphere/fault_proxy.py:ro
+    command: ["python", "/opt/knowsphere/fault_proxy.py"]
+    depends_on:
+      rag-api:
+        condition: service_healthy
+    ports:
+      - "${HOST_BIND_ADDRESS:-127.0.0.1}:${E2E_RAG_PROXY_PORT:-19091}:9001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9001/health')"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ../base-go-api
+      target: api
+    environment:
+      APP_ENV: dev
+      APP_DATABASE__URL: postgres://postgres:5432/${POSTGRES_DB:-knowsphere_e2e}?sslmode=disable
+      APP_DATABASE__USERNAME: ${POSTGRES_USER:-base_go_api}
+      APP_DATABASE__PASSWORD: ${POSTGRES_PASSWORD:?run make init-env and set POSTGRES_PASSWORD}
+      APP_JWT__SECRET: ${APP_JWT__SECRET:?run make init-env and set APP_JWT__SECRET}
+      APP_RAG__BASE_URL: http://rag-proxy:9001
+      APP_RAG__API_KEY: ${RAG_INTERNAL_API_KEY:?run make init-env and set RAG_INTERNAL_API_KEY}
+      APP_RAG__RECONCILIATION__INTERVAL: ${RAG_RECONCILIATION_INTERVAL:-1s}
+      APP_RAG__RECONCILIATION__BATCH_SIZE: ${RAG_RECONCILIATION_BATCH_SIZE:-20}
+      APP_RAG__RECONCILIATION__TIMEOUT: ${RAG_RECONCILIATION_TIMEOUT:-3s}
+      APP_RAG__RECONCILIATION__BACKOFF: ${RAG_RECONCILIATION_BACKOFF:-1s}
+      APP_RAG__RECONCILIATION__CONCURRENCY: ${RAG_RECONCILIATION_CONCURRENCY:-2}
+      APP_HTTP__ADDRESS: ":8080"
+      APP_HTTP__READ_TIMEOUT: 15s
+      APP_HTTP__WRITE_TIMEOUT: 15s
+      APP_SWAGGER__ENABLED: "true"
+      APP_LOG__LEVEL: debug
+      APP_LOG__FORMAT: text
+    depends_on:
+      go-migrate:
+        condition: service_completed_successfully
+      rag-proxy:
+        condition: service_healthy
+      seed-incompatible-profile:
+        condition: service_completed_successfully
+    ports:
+      - "${HOST_BIND_ADDRESS:-127.0.0.1}:${E2E_API_PORT:-18081}:8080"
+    volumes:
+      - knowsphere_e2e_uploads:/var/lib/base-go-api/uploads
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/ready"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  knowsphere_e2e_postgres_data:
+    name: knowsphere_e2e_postgres_data
+  knowsphere_e2e_rag_documents:
+    name: knowsphere_e2e_rag_documents
+  knowsphere_e2e_uploads:
+    name: knowsphere_e2e_uploads
