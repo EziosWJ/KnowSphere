@@ -56,6 +56,7 @@ trap 'rm -f "$temporary_file"' EXIT HUP INT TERM
   printf 'APP_RAG__BASE_URL=http://127.0.0.1:%s\n' "$rag_port"
   printf 'APP_RAG__API_KEY=%s\n' "$rag_api_key"
   for mapping in \
+    RAG_REQUEST_TIMEOUT:APP_RAG__TIMEOUT \
     RAG_RECONCILIATION_INTERVAL:APP_RAG__RECONCILIATION__INTERVAL \
     RAG_RECONCILIATION_BATCH_SIZE:APP_RAG__RECONCILIATION__BATCH_SIZE \
     RAG_RECONCILIATION_TIMEOUT:APP_RAG__RECONCILIATION__TIMEOUT \
@@ -66,6 +67,8 @@ trap 'rm -f "$temporary_file"' EXIT HUP INT TERM
     value=$(read_value "$source_name")
     [ -n "$value" ] && printf '%s=%s\n' "$target_name" "$value"
   done
+  api_http_write_timeout=$(read_value API_HTTP_WRITE_TIMEOUT)
+  [ -n "$api_http_write_timeout" ] && printf 'APP_HTTP__WRITE_TIMEOUT=%s\n' "$api_http_write_timeout"
   printf 'WEB_PORT=%s\n' "$web_port"
   printf 'VITE_API_PROXY_TARGET=http://127.0.0.1:%s\n' "$api_port"
   printf '%s\n' 'RAG_SERVICE__HOST=0.0.0.0'
