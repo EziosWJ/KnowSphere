@@ -1,5 +1,6 @@
 import { createBrowserRouter, Navigate } from "react-router-dom";
 import { RequireAuth } from "@/components/auth/require-auth";
+import { RequireAdmin } from "@/components/auth/require-admin";
 import { AppShell } from "@/components/layout/app-shell";
 import { AccountProfilePage } from "@/pages/account-profile";
 import { ChangePasswordPage } from "@/pages/change-password";
@@ -21,6 +22,9 @@ import { SystemOperLogsPage } from "@/pages/system/logs/oper-logs";
 import { SystemMenusPage } from "@/pages/system/menus";
 import { SystemRolesPage } from "@/pages/system/roles";
 import { UsersPage } from "@/pages/system/users";
+import { KnowledgeBasesPage } from "@/pages/knowledge-bases";
+import { KnowledgeBaseDetailPage } from "@/pages/knowledge-bases/detail";
+import { KnowledgeBaseTrialPage } from "@/pages/knowledge-bases/trial";
 
 export const router = createBrowserRouter([
   {
@@ -42,6 +46,30 @@ export const router = createBrowserRouter([
       {
         path: "dashboard",
         element: <DashboardPage />,
+      },
+      {
+        path: "knowledge-bases",
+        element: (
+          <RequireAdmin>
+            <KnowledgeBasesPage />
+          </RequireAdmin>
+        ),
+      },
+      {
+        path: "knowledge-bases/trial",
+        element: (
+          <RequireAdmin>
+            <KnowledgeBaseTrialPage />
+          </RequireAdmin>
+        ),
+      },
+      {
+        path: "knowledge-bases/:knowledgeBaseID",
+        element: (
+          <RequireAdmin>
+            <KnowledgeBaseDetailPage />
+          </RequireAdmin>
+        ),
       },
       {
         path: "system/user",

@@ -1,6 +1,7 @@
 import {
   FileSearch,
   FileText,
+  Library,
   LayoutDashboard,
   Network,
   PanelLeft,
@@ -16,6 +17,7 @@ export type NavItem = {
   icon: LucideIcon;
   externalUrl?: string;
   activePaths?: string[];
+  adminOnly?: boolean;
   children?: NavItem[];
 };
 
@@ -59,6 +61,30 @@ export const defaultNavItems: NavItem[] = [
     ],
   },
 ];
+
+const adminNavItems: NavItem[] = [
+  {
+    label: "知识管理",
+    path: "/knowledge-bases",
+    icon: Library,
+    adminOnly: true,
+  },
+];
+
+const adminOnlyPaths = ["/knowledge-bases"];
+
+function isAdminOnlyPath(path: string) {
+  return adminOnlyPaths.some(
+    (adminOnlyPath) =>
+      path === adminOnlyPath || path.startsWith(`${adminOnlyPath}/`),
+  );
+}
+
+export function getStaticNavItems(isAdmin: boolean): NavItem[] {
+  if (!isAdmin) return defaultNavItems;
+
+  return [defaultNavItems[0], ...adminNavItems, ...defaultNavItems.slice(1)];
+}
 
 function collectNavPaths(items: NavItem[]) {
   const paths = new Set<string>();
@@ -126,6 +152,7 @@ function toNavItem(menu: CurrentUserMenu): NavItem | null {
     path,
     icon: getMenuIcon(menu.icon),
     externalUrl: externalUrl || undefined,
+    adminOnly: isAdminOnlyPath(path),
     children: children.length > 0 ? children : undefined,
   };
 }
@@ -135,6 +162,27 @@ export function convertUserMenusToNavItems(menus: CurrentUserMenu[]): NavItem[] 
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .map((menu) => toNavItem(menu))
     .filter((item): item is NavItem => Boolean(item));
+}
+
+export function filterNavItemsByAccess(
+  items: NavItem[],
+  isAdmin: boolean,
+): NavItem[] {
+  return items.reduce<NavItem[]>((result, item) => {
+    if (item.adminOnly && !isAdmin) return result;
+
+    const children = item.children?.length
+      ? filterNavItemsByAccess(item.children, isAdmin)
+      : undefined;
+
+    if (item.children?.length && !children?.length) return result;
+
+    result.push({
+      ...item,
+      children: children?.length ? children : undefined,
+    });
+    return result;
+  }, []);
 }
 
 export function mergeNavItems(
@@ -168,6 +216,8 @@ export function createUserMenuTitleMap(
 
 export const staticRouteTitleMap: Record<string, string> = {
   "/dashboard": "Dashboard",
+  "/knowledge-bases": "知识库",
+  "/knowledge-bases/trial": "联合知识库试问",
   "/forms/basic": "表单示例",
   "/examples": "页面示例",
   "/examples/list": "列表页 Demo",

@@ -4,13 +4,15 @@ import { Boxes, ChevronDown } from "lucide-react";
 import { toast } from "@/components/common/toast-store";
 import {
   convertUserMenusToNavItems,
-  defaultNavItems,
+  filterNavItemsByAccess,
+  getStaticNavItems,
   mergeNavItems,
   type NavItem,
 } from "@/config/navigation";
 import { isApiError } from "@/lib/api-error";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store/auth-store";
+import { isAdminUser } from "@/lib/authorization";
 
 type AppSidebarProps = {
   collapsed: boolean;
@@ -53,15 +55,21 @@ export function AppSidebar({ collapsed }: AppSidebarProps) {
   const [expandedPaths, setExpandedPaths] = useState<string[]>([]);
   const hasRequestedMenusRef = useRef(false);
   const menus = useAuthStore((state) => state.menus);
+  const user = useAuthStore((state) => state.user);
   const isLoadingMenus = useAuthStore((state) => state.isLoadingMenus);
   const fetchCurrentUserMenus = useAuthStore(
     (state) => state.fetchCurrentUserMenus,
   );
 
   const sidebarNavItems = useMemo(
-    () =>
-      mergeNavItems(defaultNavItems, convertUserMenusToNavItems(menus)),
-    [menus],
+    () => {
+      const admin = isAdminUser(user);
+      return mergeNavItems(
+        getStaticNavItems(admin),
+        filterNavItemsByAccess(convertUserMenusToNavItems(menus), admin),
+      );
+    },
+    [menus, user],
   );
 
   const activeGroupPaths = useMemo(

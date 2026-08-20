@@ -80,6 +80,20 @@ export type {
 } from "./system";
 export type { DataTableColumn } from "./table";
 export type {
+  KnowledgeBaseListQuery,
+  KnowledgeBaseMutationInput,
+  KnowledgeBasePage,
+  KnowledgeBaseRecord,
+  KnowledgeBaseTrialCitation,
+  KnowledgeBaseTrialErrorDetail,
+  KnowledgeBaseTrialRequest,
+  KnowledgeBaseTrialResult,
+  RagCapabilityKey,
+  RagCapabilityReport,
+  RagCapabilityStatus,
+} from "./knowledge";
+export { RAG_CAPABILITY_KEYS } from "./knowledge";
+export type {
   MenuQuery,
   MenuRecord,
   MenuStatus,
