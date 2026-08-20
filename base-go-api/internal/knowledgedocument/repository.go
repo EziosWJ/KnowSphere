@@ -262,7 +262,7 @@ func (r *Repository) MarkAccepted(ctx context.Context, id string, projection rag
 	}
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Model(&Document{}).
-			Where("document_id = ? AND status <> ? AND index_status = ?", id, ProductStatusDeleted, IndexStatusPending).
+			Where("document_id = ? AND status <> ? AND index_status IN ?", id, ProductStatusDeleted, []string{IndexStatusPending, IndexStatusFailed}).
 			Updates(updates)
 		if result.Error != nil {
 			return fmt.Errorf("mark knowledge document accepted: %w", result.Error)

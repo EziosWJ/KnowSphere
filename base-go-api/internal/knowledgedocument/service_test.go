@@ -73,6 +73,37 @@ func TestUploadRetainsPendingDocumentAndOriginalAssetWhenRAGRejects(t *testing.T
 	}
 }
 
+func TestRetryFailedDocumentCreatesRAGReindex(t *testing.T) {
+	const knowledgeBaseID = "kb_retry_failed"
+	const documentID = "doc_retry_failed"
+	store := &fakeStore{documents: map[string]Document{
+		documentID: {
+			DocumentID: documentID, KnowledgeBaseID: knowledgeBaseID,
+			FileID: 41, OriginalName: "guide.md", MimeType: "text/markdown", FileSize: 12,
+			Status: ProductStatusActive, IndexStatus: IndexStatusFailed,
+		},
+	}}
+	rag := &fakeRAGClient{}
+	service, err := NewService(store, &fakeFileGateway{asset: filemgmt.File{ID: 41}}, rag)
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+
+	retried, err := service.Retry(context.Background(), audit.Metadata{ActorID: 7}, knowledgeBaseID, documentID)
+	if err != nil {
+		t.Fatalf("Retry() error = %v", err)
+	}
+	if retried.IndexStatus != IndexStatusQueued {
+		t.Fatalf("Retry() IndexStatus = %q, want queued", retried.IndexStatus)
+	}
+	if len(rag.reindexes) != 1 || rag.reindexes[0] != documentID {
+		t.Fatalf("RAG reindexes = %#v, want [%q]", rag.reindexes, documentID)
+	}
+	if len(rag.requests) != 0 {
+		t.Fatalf("RAG uploads = %#v, want no upload reuse", rag.requests)
+	}
+}
+
 func TestRetryRejectsDocumentOutsidePathKnowledgeBase(t *testing.T) {
 	store := &fakeStore{documents: map[string]Document{
 		"doc_owned": {
@@ -452,9 +483,10 @@ func (f *fakeStore) MarkRefreshFailure(_ context.Context, id string, failure Syn
 }
 
 type fakeRAGClient struct {
-	err      error
-	requests []ragclient.DocumentUpload
-	status   ragclient.DocumentStatus
+	err       error
+	requests  []ragclient.DocumentUpload
+	reindexes []string
+	status    ragclient.DocumentStatus
 }
 
 func (f *fakeRAGClient) UploadDocument(_ context.Context, request ragclient.DocumentUpload) (ragclient.DocumentProjection, error) {
@@ -476,6 +508,18 @@ func (f *fakeRAGClient) GetDocumentStatus(context.Context, string, string) (ragc
 		return ragclient.DocumentStatus{}, f.err
 	}
 	return f.status, nil
+}
+
+func (f *fakeRAGClient) ReindexDocument(_ context.Context, knowledgeBaseID, documentID string) (ragclient.DocumentProjection, error) {
+	f.reindexes = append(f.reindexes, documentID)
+	if f.err != nil {
+		return ragclient.DocumentProjection{}, f.err
+	}
+	return ragclient.DocumentProjection{
+		DocumentID: documentID, KnowledgeBaseID: knowledgeBaseID, Status: IndexStatusQueued,
+		IndexVersion: ragclient.IndexVersion{Version: 2},
+		IndexJob:     ragclient.IndexJob{JobID: "job_reindex"},
+	}, nil
 }
 
 type readSeekCloser struct{ *strings.Reader }

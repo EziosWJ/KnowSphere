@@ -144,10 +144,14 @@ func (s *Service) Retry(
 	if document == nil {
 		return nil, ErrNotFound
 	}
-	if document.IndexStatus != IndexStatusPending {
+	switch document.IndexStatus {
+	case IndexStatusPending:
+		return s.submit(ctx, metadata, *document)
+	case IndexStatusFailed:
+		return s.reindex(ctx, metadata, *document)
+	default:
 		return document, nil
 	}
-	return s.submit(ctx, metadata, *document)
 }
 
 func (s *Service) List(ctx context.Context, knowledgeBaseID string, query PageQuery) (Page, error) {
@@ -295,6 +299,29 @@ func (s *Service) submit(ctx context.Context, metadata audit.Metadata, document 
 		return nil, err
 	}
 	return accepted, nil
+}
+
+func (s *Service) reindex(ctx context.Context, metadata audit.Metadata, document Document) (*Document, error) {
+	reindexer, ok := s.rag.(ReindexRAGClient)
+	if !ok {
+		return &document, errors.New("knowledge document reindex RAG client is unavailable")
+	}
+	projection, err := reindexer.ReindexDocument(ctx, document.KnowledgeBaseID, document.DocumentID)
+	if err != nil {
+		failure := syncFailure(err)
+		return &document, &SyncOperationError{
+			HTTPStatus: syncHTTPStatus(failure.Code),
+			Code:       failure.Code,
+			Message:    failure.Message,
+			Stage:      failure.Stage,
+			Cause:      err,
+		}
+	}
+	event := audit.Event{
+		Action: "knowledge_document.upload", Resource: "knowledge_document", Summary: "上传知识文档",
+		Metadata: metadata,
+	}
+	return s.store.MarkAccepted(ctx, document.DocumentID, projection, event)
 }
 
 func (s *Service) markPending(ctx context.Context, documentID string, cause error) (*Document, error) {

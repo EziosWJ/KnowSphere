@@ -157,6 +157,27 @@ func (c *Client) GetIndexJobStatus(ctx context.Context, jobID string) (IndexJobS
 	return value, nil
 }
 
+// ReindexDocument asks RAG to create a new index version and queued job for
+// an already accepted document whose prior execution has failed.
+func (c *Client) ReindexDocument(ctx context.Context, knowledgeBaseID, documentID string) (DocumentProjection, error) {
+	if strings.TrimSpace(knowledgeBaseID) == "" || strings.TrimSpace(documentID) == "" {
+		return DocumentProjection{}, &Error{Code: "RAG_REQUEST_INVALID", Message: "RAG 文档重试参数无效", Stage: "request"}
+	}
+	path := "/v1/knowledge-bases/" + url.PathEscape(knowledgeBaseID) + "/documents/" + url.PathEscape(documentID) + "/reindex"
+	body, statusCode, err := c.do(ctx, http.MethodPost, path, nil)
+	if err != nil {
+		return DocumentProjection{}, err
+	}
+	value, err := decodeDocumentProjection(body, statusCode)
+	if err != nil {
+		return DocumentProjection{}, err
+	}
+	if value.KnowledgeBaseID != knowledgeBaseID || value.DocumentID != documentID {
+		return DocumentProjection{}, &Error{StatusCode: statusCode, Code: "RAG_DEPENDENCY_ERROR", Message: "RAG 响应资源不匹配", Stage: "dependency"}
+	}
+	return value, nil
+}
+
 func validIndexJobStatus(value IndexJobStatus) bool {
 	return value.JobID != "" && value.DocumentID != "" && value.KnowledgeBaseID != "" &&
 		validExecutionStatus(value.Status) && value.Attempts >= 0

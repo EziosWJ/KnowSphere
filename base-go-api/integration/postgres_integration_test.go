@@ -153,6 +153,19 @@ func TestKnowledgeDocumentStatusProjectionPersistsQueuedSucceededAndFailed(t *te
 	if projected.IndexStatus != knowledgedocument.IndexStatusFailed || projected.SyncErrorStage != "worker" || projected.SyncErrorCode != "DOCUMENT_PARSE_FAILED" || projected.RAGAttempts != 3 {
 		t.Fatalf("failed projection = %#v, want failed/worker/DOCUMENT_PARSE_FAILED/attempt3", projected)
 	}
+
+	retried, err := repository.MarkAccepted(context.Background(), documentID, ragclient.DocumentProjection{
+		DocumentID: documentID, KnowledgeBaseID: knowledgeBaseID, Status: knowledgedocument.IndexStatusQueued,
+		ActiveIndexVersion: &activeVersion,
+		IndexVersion:       ragclient.IndexVersion{Version: 4, Status: knowledgedocument.IndexStatusQueued},
+		IndexJob:           ragclient.IndexJob{JobID: "job_projection_retry", Status: knowledgedocument.IndexStatusQueued},
+	}, audit.Event{Action: "knowledge_document.upload", Resource: "knowledge_document", Summary: "上传知识文档"})
+	if err != nil {
+		t.Fatalf("accept reindex after worker failure: %v", err)
+	}
+	if retried.IndexStatus != knowledgedocument.IndexStatusQueued || retried.RAGJobID != "job_projection_retry" || retried.RAGTargetIndexVersion == nil || *retried.RAGTargetIndexVersion != 4 {
+		t.Fatalf("retried projection = %#v, want queued/new job/version 4", retried)
+	}
 }
 
 func TestKnowledgeDocumentReconciliationCandidatesAreBoundedClaimedAndStateSafe(t *testing.T) {

@@ -229,6 +229,40 @@ func TestClientUploadDocumentStreamsUpstreamIdentityAndIdempotency(t *testing.T)
 	}
 }
 
+func TestClientReindexDocumentRequestsNewIndexVersion(t *testing.T) {
+	client, err := NewClient("https://rag.test", "reindex-secret")
+	if err != nil {
+		t.Fatalf("NewClient() error = %v", err)
+	}
+	client.httpClient = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Method != http.MethodPost || request.URL.Path != "/v1/knowledge-bases/kb_retry/documents/doc_retry/reindex" {
+			t.Fatalf("request = %s %s, want document reindex POST", request.Method, request.URL.Path)
+		}
+		if request.Header.Get(platformhttp.RequestIDHeader) != "req_reindex" {
+			t.Fatalf("request id = %q, want req_reindex", request.Header.Get(platformhttp.RequestIDHeader))
+		}
+		return &http.Response{
+			StatusCode: http.StatusAccepted,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body: io.NopCloser(strings.NewReader(`{
+				"document_id":"doc_retry","knowledge_base_id":"kb_retry","status":"queued",
+				"index_version":{"version":2,"status":"queued","chunk_count":null},
+				"index_job":{"job_id":"job_reindex","status":"queued"}
+			}`)),
+		}, nil
+	})}
+
+	projection, err := client.ReindexDocument(
+		platformhttp.ContextWithRequestID(context.Background(), "req_reindex"), "kb_retry", "doc_retry",
+	)
+	if err != nil {
+		t.Fatalf("ReindexDocument() error = %v", err)
+	}
+	if projection.DocumentID != "doc_retry" || projection.IndexVersion.Version != 2 || projection.IndexJob.JobID != "job_reindex" {
+		t.Fatalf("projection = %#v, want reindex projection", projection)
+	}
+}
+
 func TestClientUploadDocumentDoesNotWaitForUpstreamToConsumeBody(t *testing.T) {
 	client, err := NewClient("https://rag.test", "rag-upload-secret")
 	if err != nil {

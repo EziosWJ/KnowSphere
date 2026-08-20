@@ -161,6 +161,12 @@ type RAGClient interface {
 	GetDocumentStatus(context.Context, string, string) (ragclient.DocumentStatus, error)
 }
 
+// ReindexRAGClient is the optional command capability needed only when an
+// already accepted RAG document has reached a terminal indexing failure.
+type ReindexRAGClient interface {
+	ReindexDocument(context.Context, string, string) (ragclient.DocumentProjection, error)
+}
+
 type DeletionRAGClient interface {
 	DeleteDocument(context.Context, string, string) error
 }
