@@ -1,0 +1,156 @@
+# T10 的受控真实模型验收栈。它刻意不包含 Mock、故障代理或固定答案服务。
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-knowsphere_real_models}
+      POSTGRES_USER: ${POSTGRES_USER:-base_go_api}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make init-env and set POSTGRES_PASSWORD}
+    ports:
+      - "${HOST_BIND_ADDRESS:-127.0.0.1}:${REAL_MODELS_POSTGRES_PORT:-15434}:5432"
+    volumes:
+      - knowsphere_real_models_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  rag-migrate:
+    build:
+      context: ../knowsphere-rag
+    environment:
+      APP_ENV: dev
+      RAG_DATABASE__URL: postgresql://postgres:5432/${POSTGRES_DB:-knowsphere_real_models}?sslmode=disable
+      RAG_DATABASE__USERNAME: ${POSTGRES_USER:-base_go_api}
+      RAG_DATABASE__PASSWORD: ${POSTGRES_PASSWORD:?run make init-env and set POSTGRES_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+
+  rag-api:
+    build:
+      context: ../knowsphere-rag
+    environment: &rag_environment
+      APP_ENV: dev
+      RAG_DATABASE__URL: postgresql://postgres:5432/${POSTGRES_DB:-knowsphere_real_models}?sslmode=disable
+      RAG_DATABASE__USERNAME: ${POSTGRES_USER:-base_go_api}
+      RAG_DATABASE__PASSWORD: ${POSTGRES_PASSWORD:?run make init-env and set POSTGRES_PASSWORD}
+      RAG_DATABASE__QUERY_TIMEOUT_SECONDS: 5
+      RAG_INTERNAL_API_KEY: ${RAG_INTERNAL_API_KEY:?run make init-env and set RAG_INTERNAL_API_KEY}
+      RAG_MODELS__EMBEDDING__BASE_URL: ${RAG_EMBEDDING_BASE_URL:-}
+      RAG_MODELS__EMBEDDING__MODEL: ${RAG_EMBEDDING_MODEL:-}
+      RAG_MODELS__EMBEDDING__API_KEY: ${RAG_EMBEDDING_API_KEY:-}
+      RAG_MODELS__EMBEDDING__HEALTH_URL: ${RAG_EMBEDDING_HEALTH_URL:-}
+      RAG_MODELS__RERANKER__BASE_URL: ${RAG_RERANKER_BASE_URL:-}
+      RAG_MODELS__RERANKER__MODEL: ${RAG_RERANKER_MODEL:-}
+      RAG_MODELS__RERANKER__API_KEY: ${RAG_RERANKER_API_KEY:-}
+      RAG_MODELS__RERANKER__HEALTH_URL: ${RAG_RERANKER_HEALTH_URL:-}
+      RAG_MODELS__CHAT__BASE_URL: ${RAG_CHAT_BASE_URL:-}
+      RAG_MODELS__CHAT__MODEL: ${RAG_CHAT_MODEL:-}
+      RAG_MODELS__CHAT__API_KEY: ${RAG_CHAT_API_KEY:-}
+      RAG_MODELS__CHAT__HEALTH_URL: ${RAG_CHAT_HEALTH_URL:-}
+      RAG_MODELS__TIMEOUT_SECONDS: ${RAG_MODEL_TIMEOUT_SECONDS:-30}
+      RAG_MODELS__HEALTH_TIMEOUT_SECONDS: ${RAG_MODEL_HEALTH_TIMEOUT_SECONDS:-5}
+      RAG_INDEXING__WORKER_NAME: ${RAG_WORKER_NAME:-t10-real-models-worker}
+      RAG_INDEXING__WORKER_HEARTBEAT_TIMEOUT_SECONDS: ${RAG_WORKER_HEARTBEAT_TIMEOUT_SECONDS:-5}
+      RAG_INDEXING__WORKER_LEASE_SECONDS: ${RAG_WORKER_LEASE_SECONDS:-10}
+      RAG_INDEXING__WORKER_LEASE_RENEW_INTERVAL_SECONDS: ${RAG_WORKER_LEASE_RENEW_INTERVAL_SECONDS:-3}
+      RAG_INDEXING__WORKER_MAX_ATTEMPTS: ${RAG_WORKER_MAX_ATTEMPTS:-3}
+    depends_on:
+      rag-migrate:
+        condition: service_completed_successfully
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${HOST_BIND_ADDRESS:-127.0.0.1}:${REAL_MODELS_RAG_PORT:-18102}:8100"
+    volumes:
+      - knowsphere_real_models_rag_documents:/var/lib/knowsphere-rag/documents
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/ready')"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  rag-worker:
+    build:
+      context: ../knowsphere-rag
+    environment: *rag_environment
+    depends_on:
+      rag-migrate:
+        condition: service_completed_successfully
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - knowsphere_real_models_rag_documents:/var/lib/knowsphere-rag/documents
+    command: ["python", "-m", "knowsphere_rag.worker"]
+    restart: unless-stopped
+
+  go-migrate:
+    build:
+      context: ../base-go-api
+      target: migrate
+    environment:
+      APP_ENV: dev
+      APP_DATABASE__URL: postgres://postgres:5432/${POSTGRES_DB:-knowsphere_real_models}?sslmode=disable
+      APP_DATABASE__USERNAME: ${POSTGRES_USER:-base_go_api}
+      APP_DATABASE__PASSWORD: ${POSTGRES_PASSWORD:?run make init-env and set POSTGRES_PASSWORD}
+      APP_JWT__SECRET: ${APP_JWT__SECRET:?run make init-env and set APP_JWT__SECRET}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["up", "--kind", "all"]
+    restart: "no"
+
+  api:
+    build:
+      context: ../base-go-api
+      target: api
+    environment:
+      APP_ENV: dev
+      APP_DATABASE__URL: postgres://postgres:5432/${POSTGRES_DB:-knowsphere_real_models}?sslmode=disable
+      APP_DATABASE__USERNAME: ${POSTGRES_USER:-base_go_api}
+      APP_DATABASE__PASSWORD: ${POSTGRES_PASSWORD:?run make init-env and set POSTGRES_PASSWORD}
+      APP_JWT__SECRET: ${APP_JWT__SECRET:?run make init-env and set APP_JWT__SECRET}
+      APP_RAG__BASE_URL: http://rag-api:8100
+      APP_RAG__API_KEY: ${RAG_INTERNAL_API_KEY:?run make init-env and set RAG_INTERNAL_API_KEY}
+      APP_RAG__RECONCILIATION__INTERVAL: ${RAG_RECONCILIATION_INTERVAL:-1s}
+      APP_RAG__RECONCILIATION__BATCH_SIZE: ${RAG_RECONCILIATION_BATCH_SIZE:-20}
+      APP_RAG__RECONCILIATION__TIMEOUT: ${RAG_RECONCILIATION_TIMEOUT:-10s}
+      APP_RAG__RECONCILIATION__BACKOFF: ${RAG_RECONCILIATION_BACKOFF:-1s}
+      APP_RAG__RECONCILIATION__CONCURRENCY: ${RAG_RECONCILIATION_CONCURRENCY:-2}
+      APP_HTTP__ADDRESS: ":8080"
+      APP_HTTP__READ_TIMEOUT: 15s
+      APP_HTTP__WRITE_TIMEOUT: 15s
+      APP_SWAGGER__ENABLED: "true"
+      APP_LOG__LEVEL: debug
+      APP_LOG__FORMAT: text
+    depends_on:
+      go-migrate:
+        condition: service_completed_successfully
+      rag-api:
+        condition: service_healthy
+    ports:
+      - "${HOST_BIND_ADDRESS:-127.0.0.1}:${REAL_MODELS_API_PORT:-18082}:8080"
+    volumes:
+      - knowsphere_real_models_uploads:/var/lib/base-go-api/uploads
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/ready"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  knowsphere_real_models_postgres_data:
+    name: knowsphere_real_models_postgres_data
+  knowsphere_real_models_rag_documents:
+    name: knowsphere_real_models_rag_documents
+  knowsphere_real_models_uploads:
+    name: knowsphere_real_models_uploads
