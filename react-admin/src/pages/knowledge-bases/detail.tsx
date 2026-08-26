@@ -39,6 +39,12 @@ import type { RagCapabilityReport } from "@/types/knowledge";
 import type {
   KnowledgeBaseSummary,
   KnowledgeDocument,
+  KnowledgeDocumentIndexStatus,
+  KnowledgeDocumentProductStatus,
+} from "@/types/knowledge-document";
+import {
+  KNOWLEDGE_DOCUMENT_INDEX_STATUSES,
+  KNOWLEDGE_DOCUMENT_PRODUCT_STATUSES,
 } from "@/types/knowledge-document";
 import type { DataTableColumn } from "@/types/table";
 import { mapCapabilityStatus } from "./capability-status";
@@ -50,7 +56,11 @@ const KNOWLEDGE_BASE_ERROR = "知识库详情暂时无法加载，请稍后重�
 const CAPABILITY_ERROR = "索引能力状态暂时无法加载，请刷新后重试。";
 const UPLOAD_ERROR = "知识文档上传失败，请稍后重试。";
 
-const nonTerminalStatuses = new Set(["pending", "queued", "running"]);
+const nonTerminalStatuses = new Set<KnowledgeDocumentIndexStatus>([
+  "pending",
+  "queued",
+  "running",
+]);
 
 const lifecycleStatusMeta: Record<
   string,
@@ -86,8 +96,39 @@ function getIndexStatus(value: string) {
   };
 }
 
+function isKnownProductStatus(value: string): value is KnowledgeDocumentProductStatus {
+  return (KNOWLEDGE_DOCUMENT_PRODUCT_STATUSES as readonly string[]).includes(value);
+}
+
+function isKnownIndexStatus(value: string): value is KnowledgeDocumentIndexStatus {
+  return (KNOWLEDGE_DOCUMENT_INDEX_STATUSES as readonly string[]).includes(value);
+}
+
 function isNonTerminal(document: KnowledgeDocument) {
-  return nonTerminalStatuses.has(document.indexStatus);
+  return (
+    isKnownProductStatus(document.status) &&
+    (document.status === "active" || document.status === "deleting") &&
+    isKnownIndexStatus(document.indexStatus) &&
+    nonTerminalStatuses.has(document.indexStatus)
+  );
+}
+
+function documentCommands(document: KnowledgeDocument) {
+  if (!isKnownProductStatus(document.status) || !isKnownIndexStatus(document.indexStatus)) {
+    return { canRefresh: false, canRetry: false, canDelete: false };
+  }
+  if (document.status !== "active") {
+    return { canRefresh: false, canRetry: false, canDelete: false };
+  }
+  return {
+    canRefresh:
+      document.indexStatus === "pending" ||
+      document.indexStatus === "queued" ||
+      document.indexStatus === "running" ||
+      document.indexStatus === "failed",
+    canRetry: document.indexStatus === "pending" || document.indexStatus === "failed",
+    canDelete: true,
+  };
 }
 
 function formatFileSize(value: number) {
@@ -513,9 +554,7 @@ export function KnowledgeBaseDetailPage() {
         width: 250,
         render: (_, record) => {
           const busy = busyDocumentID === record.documentId;
-          const canRetry =
-            record.indexStatus === "pending" || record.indexStatus === "failed";
-          const canRefresh = isNonTerminal(record) || record.indexStatus === "failed";
+          const { canRefresh, canRetry, canDelete } = documentCommands(record);
           return (
             <div className="flex flex-wrap gap-2">
               {canRefresh && (
@@ -545,7 +584,7 @@ export function KnowledgeBaseDetailPage() {
               <Button
                 size="sm"
                 variant="danger"
-                disabled={busy || deleting || record.status === "deleting"}
+                disabled={busy || deleting || !canDelete}
                 onClick={() => setDeleteTarget(record)}
                 aria-label={`删除 ${record.originalName}`}
               >

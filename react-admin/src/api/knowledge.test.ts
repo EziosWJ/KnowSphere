@@ -78,6 +78,19 @@ describe("知识管理 API adapter", () => {
     expect(mockedPut.mock.calls[0][1]).not.toHaveProperty("ragProfileVersion");
   });
 
+  it("编辑可用 null 显式清空说明", async () => {
+    const record = { knowledgeBaseId: "kb_01", name: "窗口服务知识库" };
+    const input = { name: "窗口服务知识库", description: null };
+    mockedPut.mockResolvedValueOnce(record);
+
+    await expect(updateKnowledgeBase("kb_01", input)).resolves.toBe(record);
+
+    expect(mockedPut).toHaveBeenCalledWith(
+      "/api/v1/knowledge-bases/kb_01",
+      input,
+    );
+  });
+
   it("试问通过 Go 非流式 endpoint 发送查询和知识库 ID", async () => {
     const input = {
       query: "窗口办理需要哪些材料？",

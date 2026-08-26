@@ -12,6 +12,7 @@ import { getMenuIcon } from "@/lib/menu-icons";
 import type { CurrentUserMenu } from "@/types";
 
 export type NavItem = {
+  navigationId: string;
   label: string;
   path: string;
   icon: LucideIcon;
@@ -23,37 +24,44 @@ export type NavItem = {
 
 export const defaultNavItems: NavItem[] = [
   {
+    navigationId: "dashboard",
     label: "Dashboard",
     path: "/dashboard",
     icon: LayoutDashboard,
   },
 
   {
+    navigationId: "examples",
     label: "页面示例",
     path: "/examples",
     icon: FileText,
     children: [
       {
+        navigationId: "examples-basic-form",
         label: "表单示例",
         path: "/forms/basic",
         icon: FileText,
       },
       {
+        navigationId: "examples-list",
         label: "列表页 Demo",
         path: "/examples/list",
         icon: Table2,
       },
       {
+        navigationId: "examples-tree",
         label: "树形结构 Demo",
         path: "/examples/tree",
         icon: Network,
       },
       {
+        navigationId: "examples-tree-table",
         label: "左树右表 Demo",
         path: "/examples/tree-table",
         icon: PanelLeft,
       },
       {
+        navigationId: "examples-detail",
         label: "详情页 Demo",
         path: "/examples/detail",
         icon: FileSearch,
@@ -64,10 +72,27 @@ export const defaultNavItems: NavItem[] = [
 
 const adminNavItems: NavItem[] = [
   {
+    navigationId: "knowledge-management",
     label: "知识管理",
     path: "/knowledge-bases",
     icon: Library,
     adminOnly: true,
+    children: [
+      {
+        navigationId: "knowledge-bases",
+        label: "知识库",
+        path: "/knowledge-bases",
+        icon: Library,
+        adminOnly: true,
+      },
+      {
+        navigationId: "knowledge-base-trial",
+        label: "知识库试问",
+        path: "/knowledge-bases/trial",
+        icon: FileSearch,
+        adminOnly: true,
+      },
+    ],
   },
 ];
 
@@ -148,6 +173,7 @@ function toNavItem(menu: CurrentUserMenu): NavItem | null {
   if (!path) return null;
 
   return {
+    navigationId: `menu:${menu.id}`,
     label: menu.menuName,
     path,
     icon: getMenuIcon(menu.icon),

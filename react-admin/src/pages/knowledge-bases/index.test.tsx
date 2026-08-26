@@ -12,6 +12,7 @@ import {
 import { ToastProvider } from "@/components/common/toast";
 import { dismissToast, getToastSnapshot } from "@/components/common/toast-store";
 import { ApiError } from "@/lib/api-error";
+import type { RagCapabilityStatus } from "@/types";
 import { mapCapabilityStatus } from "./capability-status";
 
 vi.mock("@/api/knowledge", () => ({
@@ -188,6 +189,39 @@ describe("知识库列表", () => {
     });
   });
 
+  it("编辑时清空说明会显式提交 null", async () => {
+    render(
+      <MemoryRouter>
+        <KnowledgeBasesPage />
+      </MemoryRouter>,
+    );
+
+    await screen.findByText("窗口服务知识库");
+    fireEvent.click(
+      screen.getByRole("button", { name: "编辑知识库 窗口服务知识库" }),
+    );
+    fireEvent.change(screen.getByLabelText("说明"), { target: { value: "" } });
+    mockedUpdateKnowledgeBase.mockResolvedValueOnce({
+      knowledgeBaseId: "kb_01",
+      name: "窗口服务知识库",
+      status: "active",
+      ragProfileId: "profile_01",
+      ragProfileVersion: 1,
+      syncStatus: "succeeded",
+      createdAt: "2026-08-20T10:00:00Z",
+      updatedAt: "2026-08-20T10:00:00Z",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => {
+      expect(mockedUpdateKnowledgeBase).toHaveBeenCalledWith("kb_01", {
+        name: "窗口服务知识库",
+        description: null,
+      });
+    });
+  });
+
   it("删除前要求确认，取消不会调用删除接口", async () => {
     render(
       <MemoryRouter>
@@ -261,7 +295,7 @@ describe("知识库列表", () => {
     expect(screen.getByText("Reranker 降级，问答仍可继续")).toBeInTheDocument();
     expect(screen.getAllByText("可用")).toHaveLength(2);
     expect(screen.getAllByText("降级")).toHaveLength(2);
-    expect(screen.getByText("不可用")).toBeInTheDocument();
+    expect(screen.getByText("不可用")).toHaveClass("shrink-0", "whitespace-nowrap");
     expect(mockedGetKnowledgeBasePage).toHaveBeenCalledWith({
       page: 1,
       pageSize: 10,
@@ -323,11 +357,14 @@ describe("知识库列表", () => {
   });
 
   it("将未知原因和不在白名单的配置项安全降级", () => {
-    const capability = mapCapabilityStatus("worker", {
-      status: "unavailable",
-      reason: "UPSTREAM_INTERNAL_URL",
-      missing: ["api_key", "secret_field", "health_url"],
-    });
+    const capability = mapCapabilityStatus(
+      "worker",
+      {
+        status: "unavailable",
+        reason: "UPSTREAM_INTERNAL_URL",
+        missing: ["api_key", "secret_field", "health_url"],
+      } as unknown as RagCapabilityStatus,
+    );
 
     expect(capability.reasonLabel).toBe("当前能力不可用");
     expect(capability.missingLabels).toEqual(["访问凭据", "健康检查地址"]);

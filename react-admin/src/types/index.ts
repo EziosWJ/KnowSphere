@@ -81,7 +81,8 @@ export type {
 export type { DataTableColumn } from "./table";
 export type {
   KnowledgeBaseListQuery,
-  KnowledgeBaseMutationInput,
+  KnowledgeBaseCreateInput,
+  KnowledgeBaseUpdateInput,
   KnowledgeBasePage,
   KnowledgeBaseRecord,
   KnowledgeBaseTrialCitation,
@@ -89,7 +90,10 @@ export type {
   KnowledgeBaseTrialRequest,
   KnowledgeBaseTrialResult,
   RagCapabilityKey,
+  RagCapabilityMissingField,
   RagCapabilityReport,
+  RagCapabilitySet,
+  RagCapabilityState,
   RagCapabilityStatus,
 } from "./knowledge";
 export { RAG_CAPABILITY_KEYS } from "./knowledge";

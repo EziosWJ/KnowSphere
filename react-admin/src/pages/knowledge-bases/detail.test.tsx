@@ -17,6 +17,7 @@ import type {
   KnowledgeDocument,
   KnowledgeDocumentPage,
 } from "@/types/knowledge-document";
+import { createCapabilityReport } from "./capability-test-fixture";
 
 vi.mock("@/api/knowledge-document", () => ({
   deleteKnowledgeDocument: vi.fn(),
@@ -112,11 +113,9 @@ describe("知识库详情与知识文档生命周期", () => {
     mockedGetKnowledgeDocumentPage
       .mockReset()
       .mockResolvedValue(createPage([createDocument()]));
-    mockedGetRagCapabilities.mockReset().mockResolvedValue({
-      capabilities: {
-        indexing: { status: "available", reason: "READY" },
-      },
-    });
+    mockedGetRagCapabilities
+      .mockReset()
+      .mockResolvedValue(createCapabilityReport());
     mockedUploadKnowledgeDocument.mockReset().mockResolvedValue(createDocument());
     mockedRefreshKnowledgeDocument.mockReset().mockResolvedValue(createDocument());
     mockedRetryKnowledgeDocument.mockReset().mockResolvedValue(createDocument());
@@ -164,14 +163,14 @@ describe("知识库详情与知识文档生命周期", () => {
   });
 
   it("索引能力不可用时禁用上传并呈现 #39 的安全原因", async () => {
-    mockedGetRagCapabilities.mockResolvedValueOnce({
-      capabilities: {
+    mockedGetRagCapabilities.mockResolvedValueOnce(
+      createCapabilityReport({
         indexing: {
           status: "unavailable",
           reason: "WORKER_HEARTBEAT_EXPIRED",
         },
-      },
-    });
+      }),
+    );
 
     renderDetail();
 
@@ -255,6 +254,21 @@ describe("知识库详情与知识文档生命周期", () => {
       expect(mockedDeleteKnowledgeDocument).toHaveBeenCalledWith("kb_01", "doc_01");
     });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("未知产品或索引状态安全禁用所有文档命令并停止轮询", async () => {
+    const unknown = createDocument({
+      status: "archived" as KnowledgeDocument["status"],
+      indexStatus: "paused" as KnowledgeDocument["indexStatus"],
+    });
+    mockedGetKnowledgeDocumentPage.mockResolvedValue(createPage([unknown]));
+
+    renderDetail();
+
+    expect(await screen.findByText("未知")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "删除 guide.md" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "重试 guide.md 索引" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "刷新 guide.md 状态" })).not.toBeInTheDocument();
   });
 
   it("StrictMode 下请求完成后结束加载并允许上传", async () => {

@@ -22,9 +22,10 @@ import { getErrorMessage, isApiError } from "@/lib/api-error";
 import { formatDateTime } from "@/lib/datetime";
 import type {
   DataTableColumn,
+  KnowledgeBaseCreateInput,
   KnowledgeBaseListQuery,
-  KnowledgeBaseMutationInput,
   KnowledgeBaseRecord,
+  KnowledgeBaseUpdateInput,
   RagCapabilityReport,
 } from "@/types";
 import { CapabilityStatusStrip } from "./capability-status-strip";
@@ -70,10 +71,18 @@ function isConflictError(error: unknown) {
   return isApiError(error) && (error.status === 409 || error.code === 409);
 }
 
-function toMutationInput(values: KnowledgeBaseFormValues): KnowledgeBaseMutationInput {
+function toCreateInput(values: KnowledgeBaseFormValues): KnowledgeBaseCreateInput {
   return {
     name: values.name.trim(),
     description: values.description?.trim() || undefined,
+  };
+}
+
+function toUpdateInput(values: KnowledgeBaseFormValues): KnowledgeBaseUpdateInput {
+  const description = values.description?.trim();
+  return {
+    name: values.name.trim(),
+    description: description === undefined ? undefined : description || null,
   };
 }
 
@@ -174,14 +183,16 @@ export function KnowledgeBasesPage() {
       if (formLoading) return;
 
       setFormLoading(true);
-      const input = toMutationInput(values);
 
       try {
         if (formState?.mode === "edit" && formState.record) {
-          await updateKnowledgeBase(formState.record.knowledgeBaseId, input);
+          await updateKnowledgeBase(
+            formState.record.knowledgeBaseId,
+            toUpdateInput(values),
+          );
           toast.success("知识库已更新");
         } else {
-          await createKnowledgeBase(input);
+          await createKnowledgeBase(toCreateInput(values));
           toast.success("知识库已创建");
         }
 

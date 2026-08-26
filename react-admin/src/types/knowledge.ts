@@ -1,10 +1,24 @@
 import type { ApiPageRequest } from "./api";
+export type {
+  RagCapabilityKey,
+  RagCapabilityMissingField,
+  RagCapabilityReport,
+  RagCapabilitySet,
+  RagCapabilityState,
+  RagCapabilityStatus,
+} from "./generated/rag-capabilities";
+export { RAG_CAPABILITY_KEYS } from "./generated/rag-capabilities";
 
 export type KnowledgeBaseListQuery = ApiPageRequest;
 
-export type KnowledgeBaseMutationInput = {
+export type KnowledgeBaseCreateInput = {
   name: string;
   description?: string;
+};
+
+export type KnowledgeBaseUpdateInput = {
+  name?: string;
+  description?: string | null;
 };
 
 export type KnowledgeBaseRecord = {
@@ -60,25 +74,4 @@ export type KnowledgeBaseTrialErrorDetail = {
   stage: string;
   requestId?: string;
   problemIds: string[];
-};
-
-export const RAG_CAPABILITY_KEYS = [
-  "knowledge_management",
-  "indexing",
-  "question_answering",
-  "worker",
-  "reranker",
-] as const;
-
-export type RagCapabilityKey = (typeof RAG_CAPABILITY_KEYS)[number];
-
-export type RagCapabilityStatus = {
-  status: string;
-  reason?: string;
-  optional?: boolean;
-  missing?: string[];
-};
-
-export type RagCapabilityReport = {
-  capabilities: Partial<Record<RagCapabilityKey, RagCapabilityStatus>>;
 };

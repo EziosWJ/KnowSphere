@@ -2,6 +2,26 @@ import type { ApiPageRequest } from "./api";
 
 export type KnowledgeDocumentListQuery = ApiPageRequest;
 
+export const KNOWLEDGE_DOCUMENT_PRODUCT_STATUSES = [
+  "active",
+  "deleting",
+  "deleted",
+] as const;
+
+export type KnowledgeDocumentProductStatus =
+  (typeof KNOWLEDGE_DOCUMENT_PRODUCT_STATUSES)[number];
+
+export const KNOWLEDGE_DOCUMENT_INDEX_STATUSES = [
+  "pending",
+  "queued",
+  "running",
+  "succeeded",
+  "failed",
+] as const;
+
+export type KnowledgeDocumentIndexStatus =
+  (typeof KNOWLEDGE_DOCUMENT_INDEX_STATUSES)[number];
+
 export type KnowledgeDocument = {
   documentId: string;
   knowledgeBaseId: string;
@@ -9,8 +29,8 @@ export type KnowledgeDocument = {
   originalName: string;
   mimeType: string;
   fileSize: number;
-  status: string;
-  indexStatus: string;
+  status: KnowledgeDocumentProductStatus;
+  indexStatus: KnowledgeDocumentIndexStatus;
   ragIndexVersion?: number | null;
   ragChunkCount?: number | null;
   ragJobId?: string | null;
@@ -35,11 +55,10 @@ export type KnowledgeDocumentPage = {
 
 export type KnowledgeDocumentRequestOptions = {
   requestId?: string;
-};
-
-export type KnowledgeDocumentUploadOptions = KnowledgeDocumentRequestOptions & {
   idempotencyKey?: string;
 };
+
+export type KnowledgeDocumentUploadOptions = KnowledgeDocumentRequestOptions;
 
 export type KnowledgeBaseSummary = {
   knowledgeBaseId: string;

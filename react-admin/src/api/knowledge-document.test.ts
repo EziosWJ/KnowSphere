@@ -81,7 +81,10 @@ describe("知识文档 API adapter", () => {
 
     await refreshKnowledgeDocument("kb_01", "doc_01", { requestId: "r-refresh" });
     await retryKnowledgeDocument("kb_01", "doc_01", { requestId: "r-retry" });
-    await deleteKnowledgeDocument("kb_01", "doc_01", { requestId: "r-delete" });
+    await deleteKnowledgeDocument("kb_01", "doc_01", {
+      requestId: "r-delete",
+      idempotencyKey: "delete-command-1",
+    });
 
     expect(mockedHttp.post).toHaveBeenNthCalledWith(
       1,
@@ -98,7 +101,32 @@ describe("知识文档 API adapter", () => {
     expect(mockedHttp.delete).toHaveBeenCalledWith(
       "/api/v1/knowledge-bases/kb_01/documents/doc_01",
       undefined,
-      { headers: { "X-Request-ID": "r-delete" } },
+      {
+        headers: {
+          "X-Request-ID": "r-delete",
+          "Idempotency-Key": "delete-command-1",
+        },
+      },
+    );
+  });
+
+  it("重试允许调用方沿边界传递稳定幂等键", async () => {
+    mockedHttp.post.mockResolvedValueOnce({ documentId: "doc_01" });
+
+    await retryKnowledgeDocument("kb_01", "doc_01", {
+      requestId: "r-retry",
+      idempotencyKey: "retry-command-1",
+    });
+
+    expect(mockedHttp.post).toHaveBeenCalledWith(
+      "/api/v1/knowledge-bases/kb_01/documents/doc_01/sync/retry",
+      undefined,
+      {
+        headers: {
+          "X-Request-ID": "r-retry",
+          "Idempotency-Key": "retry-command-1",
+        },
+      },
     );
   });
 });

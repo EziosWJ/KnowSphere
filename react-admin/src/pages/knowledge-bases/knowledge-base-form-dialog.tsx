@@ -64,7 +64,7 @@ export function KnowledgeBaseFormDialog({
   const handleFormSubmit = (values: KnowledgeBaseFormValues) => {
     return onSubmit({
       name: values.name.trim(),
-      description: values.description?.trim() || undefined,
+      description: values.description?.trim(),
     });
   };
 

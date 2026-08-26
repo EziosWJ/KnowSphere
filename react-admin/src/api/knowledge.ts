@@ -2,7 +2,8 @@ import { http } from "@/lib/http";
 import { isApiError } from "@/lib/api-error";
 import type {
   KnowledgeBaseListQuery,
-  KnowledgeBaseMutationInput,
+  KnowledgeBaseCreateInput,
+  KnowledgeBaseUpdateInput,
   KnowledgeBasePage,
   KnowledgeBaseTrialErrorDetail,
   KnowledgeBaseTrialRequest,
@@ -59,7 +60,7 @@ export function getKnowledgeBaseTrialErrorDetail(
 }
 
 export function createKnowledgeBase(
-  input: KnowledgeBaseMutationInput,
+  input: KnowledgeBaseCreateInput,
 ): Promise<KnowledgeBasePage["records"][number]> {
   return http.post<KnowledgeBasePage["records"][number]>(
     "/api/v1/knowledge-bases",
@@ -69,7 +70,7 @@ export function createKnowledgeBase(
 
 export function updateKnowledgeBase(
   knowledgeBaseId: string,
-  input: KnowledgeBaseMutationInput,
+  input: KnowledgeBaseUpdateInput,
 ): Promise<KnowledgeBasePage["records"][number]> {
   return http.put<KnowledgeBasePage["records"][number]>(
     `/api/v1/knowledge-bases/${encodeURIComponent(knowledgeBaseId)}`,

@@ -31,9 +31,13 @@ function createRequestId(prefix: string) {
 }
 
 function requestHeaders(options?: KnowledgeDocumentRequestOptions) {
-  return {
+  const headers: Record<string, string> = {
     "X-Request-ID": options?.requestId ?? createRequestId("knowledge-document"),
   };
+  if (options?.idempotencyKey) {
+    headers["Idempotency-Key"] = options.idempotencyKey;
+  }
+  return headers;
 }
 
 export function getKnowledgeBaseDetail(

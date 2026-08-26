@@ -31,6 +31,36 @@ function hasActivePath(pathname: string, item: NavItem): boolean {
   );
 }
 
+function activeMatchScore(pathname: string, item: NavItem) {
+  return [item.path, ...(item.activePaths ?? [])].reduce(
+    (score, path) => (isPathActive(pathname, path) ? Math.max(score, path.length) : score),
+    0,
+  );
+}
+
+function findActiveLeafNavigationId(pathname: string, items: NavItem[]) {
+  let activeId: string | null = null;
+  let activeScore = 0;
+
+  const walk = (navItems: NavItem[]) => {
+    navItems.forEach((item) => {
+      if (item.children?.length) {
+        walk(item.children);
+        return;
+      }
+
+      const score = activeMatchScore(pathname, item);
+      if (score > activeScore) {
+        activeId = item.navigationId;
+        activeScore = score;
+      }
+    });
+  };
+
+  walk(items);
+  return activeId;
+}
+
 function collectActiveGroupPaths(pathname: string, items: NavItem[]) {
   const paths: string[] = [];
 
@@ -77,6 +107,11 @@ export function AppSidebar({ collapsed }: AppSidebarProps) {
     [location.pathname, sidebarNavItems],
   );
 
+  const activeLeafNavigationId = useMemo(
+    () => findActiveLeafNavigationId(location.pathname, sidebarNavItems),
+    [location.pathname, sidebarNavItems],
+  );
+
   useEffect(() => {
     if (activeGroupPaths.length === 0) return;
 
@@ -115,10 +150,8 @@ export function AppSidebar({ collapsed }: AppSidebarProps) {
     const Icon = item.icon;
     const hasChildren = Boolean(item.children?.length);
     const isExpanded = expandedPaths.includes(item.path);
-    // 仅叶子菜单项显示 active 样式，组菜单只展开不标蓝
-    const active = hasChildren
-      ? location.pathname === item.path
-      : hasActivePath(location.pathname, item);
+    // 仅叶子菜单项显示 active 样式；同一路径前缀下只选中最具体的叶子
+    const active = !hasChildren && item.navigationId === activeLeafNavigationId;
     const itemHeightClass = depth === 0 ? "h-10" : "h-9";
     const itemGapClass = depth === 0 ? "gap-3" : "gap-2";
     const itemTextClass = depth === 0 ? "font-medium" : "";
@@ -134,7 +167,7 @@ export function AppSidebar({ collapsed }: AppSidebarProps) {
     );
 
     return (
-      <div key={item.path}>
+      <div key={item.navigationId}>
         {hasChildren ? (
           <button
             type="button"

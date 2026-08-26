@@ -12,6 +12,7 @@ import type {
   KnowledgeBaseRecord,
   KnowledgeBaseTrialResult,
 } from "@/types";
+import { createCapabilityReport } from "./capability-test-fixture";
 
 vi.mock("@/api/knowledge", () => ({
   askKnowledgeBaseTrial: vi.fn(),
@@ -84,12 +85,9 @@ describe("联合知识库试问", () => {
       pageSize: 100,
     });
     mockedGetKnowledgeBaseTrialErrorDetail.mockReset().mockReturnValue(null);
-    mockedGetRagCapabilities.mockReset().mockResolvedValue({
-      capabilities: {
-        question_answering: { status: "available", reason: "READY" },
-        reranker: { status: "available", reason: "READY" },
-      },
-    });
+    mockedGetRagCapabilities
+      .mockReset()
+      .mockResolvedValue(createCapabilityReport());
   });
 
   it("只展示可试问知识库，并支持最多选择十个", async () => {
@@ -109,16 +107,16 @@ describe("联合知识库试问", () => {
   });
 
   it("问答能力不可用时禁用提交并展示安全原因", async () => {
-    mockedGetRagCapabilities.mockResolvedValueOnce({
-      capabilities: {
+    mockedGetRagCapabilities.mockResolvedValueOnce(
+      createCapabilityReport({
         question_answering: {
           status: "unavailable",
           reason: "CHAT_NOT_CONFIGURED",
           missing: ["base_url", "api_key"],
         },
         reranker: { status: "available", reason: "READY" },
-      },
-    });
+      }),
+    );
 
     renderTrial();
 
@@ -147,15 +145,15 @@ describe("联合知识库试问", () => {
   });
 
   it("Reranker 降级仍允许试问，并展示答案和引用元数据", async () => {
-    mockedGetRagCapabilities.mockResolvedValueOnce({
-      capabilities: {
+    mockedGetRagCapabilities.mockResolvedValueOnce(
+      createCapabilityReport({
         question_answering: { status: "available", reason: "READY" },
         reranker: {
           status: "unavailable",
           reason: "RERANKER_NOT_CONFIGURED",
         },
-      },
-    });
+      }),
+    );
 
     renderTrial();
 

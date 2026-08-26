@@ -19,7 +19,7 @@ export function StatusTag({ children, tone = "neutral" }: StatusTagProps) {
   return (
     <span
       className={cn(
-        "inline-flex h-6 items-center rounded-md border px-2 text-xs font-medium",
+        "inline-flex h-6 shrink-0 items-center whitespace-nowrap rounded-md border px-2 text-xs font-medium",
         tones[tone],
       )}
     >
@@ -27,4 +27,3 @@ export function StatusTag({ children, tone = "neutral" }: StatusTagProps) {
     </span>
   );
 }
-
