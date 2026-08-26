@@ -14,12 +14,12 @@ import (
 
 func TestHandlerReturnsCapabilityEnvelopeWithoutSecretsOrAddresses(t *testing.T) {
 	service, err := NewService(capabilityClientFunc(func(context.Context) (ragclient.CapabilityReport, error) {
-		return ragclient.CapabilityReport{Capabilities: map[string]ragclient.CapabilityStatus{
-			"knowledge_management": {Status: "available", Reason: "FOUNDATION_READY"},
-			"indexing":             {Status: "available", Reason: "READY"},
-			"question_answering":   {Status: "degraded", Reason: "RERANKER_DEGRADED"},
-			"worker":               {Status: "available", Reason: "HEARTBEAT_FRESH"},
-			"reranker":             {Status: "degraded", Reason: "MODEL_HEALTHCHECK_FAILED"},
+		return ragclient.CapabilityReport{Capabilities: ragclient.CapabilitySet{
+			KnowledgeManagement: ragclient.CapabilityStatus{Status: "available", Reason: "FOUNDATION_READY"},
+			Indexing:            ragclient.CapabilityStatus{Status: "available", Reason: "READY"},
+			QuestionAnswering:   ragclient.CapabilityStatus{Status: "degraded", Reason: "RERANKER_DEGRADED"},
+			Worker:              ragclient.CapabilityStatus{Status: "available", Reason: "HEARTBEAT_FRESH"},
+			Reranker:            ragclient.CapabilityStatus{Status: "degraded", Reason: "MODEL_HEALTHCHECK_FAILED"},
 		}}, nil
 	}))
 	if err != nil {

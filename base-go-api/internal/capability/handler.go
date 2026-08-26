@@ -54,7 +54,7 @@ func (h *Handler) get(c *gin.Context) {
 type capabilityEnvelope struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
-	Data    any    `json:"data"`
+	Data    Report `json:"data"`
 }
 
 func handleError(c *gin.Context, err error) {

@@ -131,11 +131,43 @@ definitions:
       message:
         type: string
     type: object
+  capability.CapabilitySet:
+    properties:
+      indexing:
+        $ref: '#/definitions/capability.Status'
+      knowledge_management:
+        $ref: '#/definitions/capability.Status'
+      question_answering:
+        $ref: '#/definitions/capability.Status'
+      reranker:
+        $ref: '#/definitions/capability.Status'
+      worker:
+        $ref: '#/definitions/capability.Status'
+    type: object
+  capability.Report:
+    properties:
+      capabilities:
+        $ref: '#/definitions/capability.CapabilitySet'
+    type: object
+  capability.Status:
+    properties:
+      missing:
+        items:
+          type: string
+        type: array
+      optional:
+        type: boolean
+      reason:
+        type: string
+      status:
+        type: string
+    type: object
   capability.capabilityEnvelope:
     properties:
       code:
         type: integer
-      data: {}
+      data:
+        $ref: '#/definitions/capability.Report'
       message:
         type: string
     type: object
@@ -253,6 +285,103 @@ definitions:
       remark:
         type: string
     type: object
+  knowledgebase.KnowledgeBase:
+    properties:
+      createdAt:
+        type: string
+      description:
+        type: string
+      embeddingDimension:
+        type: integer
+      embeddingModelAlias:
+        type: string
+      knowledgeBaseId:
+        type: string
+      name:
+        type: string
+      ragActiveIndexVersion:
+        type: integer
+      ragProfileId:
+        type: string
+      ragProfileVersion:
+        type: integer
+      status:
+        enum:
+        - active
+        - deleted
+        type: string
+      syncErrorCode:
+        type: string
+      syncErrorMessage:
+        type: string
+      syncErrorStage:
+        type: string
+      syncStatus:
+        enum:
+        - pending
+        - succeeded
+        - failed
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  knowledgebase.Page:
+    properties:
+      page:
+        type: integer
+      pageSize:
+        type: integer
+      records:
+        items:
+          $ref: '#/definitions/knowledgebase.KnowledgeBase'
+        type: array
+      total:
+        type: integer
+    type: object
+  knowledgebase.TrialCitation:
+    properties:
+      chunkId:
+        type: string
+      citationId:
+        type: string
+      documentId:
+        type: string
+      page:
+        type: integer
+      title:
+        type: string
+    type: object
+  knowledgebase.TrialResult:
+    properties:
+      answer:
+        type: string
+      citations:
+        items:
+          $ref: '#/definitions/knowledgebase.TrialCitation'
+        type: array
+      degraded:
+        type: boolean
+      finishReason:
+        type: string
+      invalidCitationIds:
+        items:
+          type: string
+        type: array
+      requestId:
+        type: string
+      status:
+        enum:
+        - answered
+        - insufficient
+        type: string
+      timingMs:
+        additionalProperties:
+          type: number
+        type: object
+      usage:
+        additionalProperties: {}
+        type: object
+    type: object
   knowledgebase.apiEnvelope:
     properties:
       code:
@@ -261,29 +390,57 @@ definitions:
       message:
         type: string
     type: object
-  knowledgebase.request:
+  knowledgebase.createRequest:
     properties:
       description:
         type: string
       name:
         type: string
-      ragProfileId:
-        type: string
-      ragProfileVersion:
-        type: integer
     type: object
-  knowledgebase.trialEnvelope:
+  knowledgebase.knowledgeBasePageResponseEnvelope:
     properties:
       code:
         type: integer
-      data: {}
+      data:
+        $ref: '#/definitions/knowledgebase.Page'
+      message:
+        type: string
+    type: object
+  knowledgebase.knowledgeBaseResponseEnvelope:
+    properties:
+      code:
+        type: integer
+      data:
+        $ref: '#/definitions/knowledgebase.KnowledgeBase'
+      message:
+        type: string
+    type: object
+  knowledgebase.trialErrorDetail:
+    properties:
+      code:
+        type: string
+      problemIds:
+        items:
+          type: string
+        type: array
+      requestId:
+        type: string
+      retryable:
+        type: boolean
+      stage:
+        type: string
+    type: object
+  knowledgebase.trialErrorEnvelope:
+    properties:
+      code:
+        type: integer
+      data:
+        $ref: '#/definitions/knowledgebase.trialErrorDetail'
       message:
         type: string
     type: object
   knowledgebase.trialRequest:
     properties:
-      debug:
-        type: boolean
       knowledgeBaseIds:
         items:
           type: string
@@ -292,6 +449,22 @@ definitions:
         additionalProperties: {}
         type: object
       query:
+        type: string
+    type: object
+  knowledgebase.trialResponseEnvelope:
+    properties:
+      code:
+        type: integer
+      data:
+        $ref: '#/definitions/knowledgebase.TrialResult'
+      message:
+        type: string
+    type: object
+  knowledgebase.updateRequest:
+    properties:
+      description:
+        type: string
+      name:
         type: string
     type: object
   knowledgedocument.Document:
@@ -305,6 +478,12 @@ definitions:
       fileSize:
         type: integer
       indexStatus:
+        enum:
+        - pending
+        - queued
+        - running
+        - succeeded
+        - failed
         type: string
       knowledgeBaseId:
         type: string
@@ -329,6 +508,10 @@ definitions:
       ragStartedAt:
         type: string
       status:
+        enum:
+        - active
+        - deleting
+        - deleted
         type: string
       syncErrorCode:
         type: string
@@ -2726,7 +2909,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/knowledgebase.apiEnvelope'
+            $ref: '#/definitions/knowledgebase.knowledgeBasePageResponseEnvelope'
         "401":
           description: Unauthorized
           schema:
@@ -2742,17 +2925,17 @@ paths:
       - 知识库管理
     post:
       parameters:
-      - description: 知识库
+      - description: 知识库创建字段
         in: body
         name: request
         required: true
         schema:
-          $ref: '#/definitions/knowledgebase.request'
+          $ref: '#/definitions/knowledgebase.createRequest'
       responses:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/knowledgebase.apiEnvelope'
+            $ref: '#/definitions/knowledgebase.knowledgeBaseResponseEnvelope'
         "400":
           description: Bad Request
           schema:
@@ -2833,7 +3016,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/knowledgebase.apiEnvelope'
+            $ref: '#/definitions/knowledgebase.knowledgeBaseResponseEnvelope'
         "401":
           description: Unauthorized
           schema:
@@ -2858,17 +3041,17 @@ paths:
         name: knowledgeBaseID
         required: true
         type: string
-      - description: 知识库
+      - description: 知识库普通编辑字段
         in: body
         name: request
         required: true
         schema:
-          $ref: '#/definitions/knowledgebase.request'
+          $ref: '#/definitions/knowledgebase.updateRequest'
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/knowledgebase.apiEnvelope'
+            $ref: '#/definitions/knowledgebase.knowledgeBaseResponseEnvelope'
         "400":
           description: Bad Request
           schema:
@@ -3019,6 +3202,10 @@ paths:
         name: documentID
         required: true
         type: string
+      - description: 删除命令幂等键
+        in: header
+        name: Idempotency-Key
+        type: string
       - description: 跨服务请求 ID
         in: header
         name: X-Request-ID
@@ -3153,6 +3340,10 @@ paths:
         name: documentID
         required: true
         type: string
+      - description: 重试命令幂等键
+        in: header
+        name: Idempotency-Key
+        type: string
       - description: 跨服务请求 ID
         in: header
         name: X-Request-ID
@@ -3195,7 +3386,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/knowledgebase.apiEnvelope'
+            $ref: '#/definitions/knowledgebase.knowledgeBaseResponseEnvelope'
         "401":
           description: Unauthorized
           schema:
@@ -3226,31 +3417,31 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/knowledgebase.trialEnvelope'
+            $ref: '#/definitions/knowledgebase.trialResponseEnvelope'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/knowledgebase.trialEnvelope'
+            $ref: '#/definitions/knowledgebase.trialErrorEnvelope'
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/knowledgebase.trialEnvelope'
+            $ref: '#/definitions/knowledgebase.trialErrorEnvelope'
         "403":
           description: Forbidden
           schema:
-            $ref: '#/definitions/knowledgebase.trialEnvelope'
+            $ref: '#/definitions/knowledgebase.trialErrorEnvelope'
         "422":
           description: Unprocessable Entity
           schema:
-            $ref: '#/definitions/knowledgebase.trialEnvelope'
+            $ref: '#/definitions/knowledgebase.trialErrorEnvelope'
         "502":
           description: Bad Gateway
           schema:
-            $ref: '#/definitions/knowledgebase.trialEnvelope'
+            $ref: '#/definitions/knowledgebase.trialErrorEnvelope'
         "504":
           description: Gateway Timeout
           schema:
-            $ref: '#/definitions/knowledgebase.trialEnvelope'
+            $ref: '#/definitions/knowledgebase.trialErrorEnvelope'
       security:
       - BearerAuth: []
       summary: 知识库非流式试问

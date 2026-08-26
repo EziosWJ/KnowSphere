@@ -10,18 +10,33 @@ import (
 	platformhttp "github.com/EziosWJ/base-project-golang/base-go-api/internal/platform/http"
 )
 
-// CapabilityStatus is the intentionally small, safe subset of a RAG
-// capability response consumed by Go. Internal addresses and credentials are
-// never represented in this transport DTO.
+var capabilityStatusValues = []string{"available", "unavailable", "degraded"}
+
+// CapabilityStatus is the transport DTO for the RAG capability contract.
+// Internal addresses and credentials are never represented in this boundary
+// type. Its shape is checked against knowsphere-rag/docs/openapi.json by the
+// capability contract test; product code must use the explicit adapter in the
+// capability package instead of this type.
 type CapabilityStatus struct {
 	Status   string   `json:"status"`
 	Reason   string   `json:"reason"`
-	Optional bool     `json:"optional,omitempty"`
+	Optional *bool    `json:"optional,omitempty"`
 	Missing  []string `json:"missing,omitempty"`
 }
 
+// CapabilitySet is the fixed set reported by the RAG capability endpoint.
+// Keeping the fields concrete makes an omitted capability a contract error
+// instead of silently turning it into an empty map entry.
+type CapabilitySet struct {
+	KnowledgeManagement CapabilityStatus `json:"knowledge_management"`
+	Indexing            CapabilityStatus `json:"indexing"`
+	QuestionAnswering   CapabilityStatus `json:"question_answering"`
+	Worker              CapabilityStatus `json:"worker"`
+	Reranker            CapabilityStatus `json:"reranker"`
+}
+
 type CapabilityReport struct {
-	Capabilities map[string]CapabilityStatus `json:"capabilities"`
+	Capabilities CapabilitySet `json:"capabilities"`
 }
 
 // Capabilities reads the RAG capability boundary with the service-level key.
@@ -92,12 +107,9 @@ func decodeCapabilityError(body []byte, statusCode int) error {
 }
 
 func hasRequiredCapabilities(report CapabilityReport) bool {
-	for _, name := range []string{
-		"knowledge_management", "indexing", "question_answering", "worker", "reranker",
-	} {
-		if _, ok := report.Capabilities[name]; !ok {
-			return false
-		}
-	}
-	return true
+	return report.Capabilities.KnowledgeManagement.Status != "" &&
+		report.Capabilities.Indexing.Status != "" &&
+		report.Capabilities.QuestionAnswering.Status != "" &&
+		report.Capabilities.Worker.Status != "" &&
+		report.Capabilities.Reranker.Status != ""
 }

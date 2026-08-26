@@ -22,8 +22,20 @@ type Status struct {
 	Missing  []string `json:"missing,omitempty"`
 }
 
+// CapabilitySet is the product-facing, concrete view of the five RAG
+// capabilities. It is intentionally separate from ragclient.CapabilitySet so
+// the browser contract cannot become an accidental projection of RAG's
+// transport model.
+type CapabilitySet struct {
+	KnowledgeManagement Status `json:"knowledge_management"`
+	Indexing            Status `json:"indexing"`
+	QuestionAnswering   Status `json:"question_answering"`
+	Worker              Status `json:"worker"`
+	Reranker            Status `json:"reranker"`
+}
+
 type Report struct {
-	Capabilities map[string]Status `json:"capabilities"`
+	Capabilities CapabilitySet `json:"capabilities"`
 }
 
 type Client interface {

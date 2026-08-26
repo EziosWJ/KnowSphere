@@ -3,6 +3,8 @@ package capability
 import (
 	"context"
 	"errors"
+
+	"github.com/EziosWJ/base-project-golang/base-go-api/internal/ragclient"
 )
 
 var ErrInvalidReport = errors.New("RAG 能力响应无效")
@@ -36,23 +38,54 @@ func (s *Service) Read(ctx context.Context) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	result := Report{Capabilities: make(map[string]Status, 5)}
-	for _, name := range []string{KnowledgeManagement, Indexing, QuestionAnswering, Worker, Reranker} {
-		value, ok := provider.Capabilities[name]
-		if !ok || !validStatus(value.Status) {
-			return Report{}, ErrInvalidReport
-		}
-		if _, ok := allowedReasons[value.Reason]; !ok {
-			return Report{}, ErrInvalidReport
-		}
-		result.Capabilities[name] = Status{
-			Status:   value.Status,
-			Reason:   value.Reason,
-			Optional: value.Optional,
-			Missing:  safeMissing(value.Missing),
-		}
+
+	management, err := adaptStatus(provider.Capabilities.KnowledgeManagement)
+	if err != nil {
+		return Report{}, err
 	}
-	return result, nil
+	indexing, err := adaptStatus(provider.Capabilities.Indexing)
+	if err != nil {
+		return Report{}, err
+	}
+	questionAnswering, err := adaptStatus(provider.Capabilities.QuestionAnswering)
+	if err != nil {
+		return Report{}, err
+	}
+	worker, err := adaptStatus(provider.Capabilities.Worker)
+	if err != nil {
+		return Report{}, err
+	}
+	reranker, err := adaptStatus(provider.Capabilities.Reranker)
+	if err != nil {
+		return Report{}, err
+	}
+
+	return Report{Capabilities: CapabilitySet{
+		KnowledgeManagement: management,
+		Indexing:            indexing,
+		QuestionAnswering:   questionAnswering,
+		Worker:              worker,
+		Reranker:            reranker,
+	}}, nil
+}
+
+// adaptStatus is the explicit RAG-to-product adapter. It deliberately copies
+// only the product-safe fields and rejects unknown state/reason values before
+// they reach the Browser-facing response.
+func adaptStatus(value ragclient.CapabilityStatus) (Status, error) {
+	if !validStatus(value.Status) {
+		return Status{}, ErrInvalidReport
+	}
+	if _, ok := allowedReasons[value.Reason]; !ok {
+		return Status{}, ErrInvalidReport
+	}
+	optional := value.Optional != nil && *value.Optional
+	return Status{
+		Status:   value.Status,
+		Reason:   value.Reason,
+		Optional: optional,
+		Missing:  safeMissing(value.Missing),
+	}, nil
 }
 
 func validStatus(value string) bool {

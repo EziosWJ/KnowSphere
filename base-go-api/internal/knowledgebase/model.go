@@ -36,10 +36,10 @@ type KnowledgeBase struct {
 	KnowledgeBaseID       string    `gorm:"column:knowledge_base_id;primaryKey" json:"knowledgeBaseId"`
 	Name                  string    `gorm:"column:name" json:"name"`
 	Description           *string   `gorm:"column:description" json:"description"`
-	Status                string    `gorm:"column:status" json:"status"`
+	Status                string    `gorm:"column:status" json:"status" enums:"active,deleted"`
 	RAGProfileID          string    `gorm:"column:rag_profile_id" json:"ragProfileId"`
 	RAGProfileVersion     int       `gorm:"column:rag_profile_version" json:"ragProfileVersion"`
-	SyncStatus            string    `gorm:"column:sync_status" json:"syncStatus"`
+	SyncStatus            string    `gorm:"column:sync_status" json:"syncStatus" enums:"pending,succeeded,failed"`
 	SyncErrorStage        string    `gorm:"column:sync_error_stage" json:"syncErrorStage,omitempty"`
 	SyncErrorCode         string    `gorm:"column:sync_error_code" json:"syncErrorCode,omitempty"`
 	SyncErrorMessage      string    `gorm:"column:sync_error_message" json:"syncErrorMessage,omitempty"`
@@ -53,10 +53,18 @@ type KnowledgeBase struct {
 func (KnowledgeBase) TableName() string { return "knowledge_base" }
 
 type CreateInput struct {
-	Name              string
-	Description       *string
-	RAGProfileID      string
-	RAGProfileVersion int
+	Name        string
+	Description *string
+}
+
+// UpdateInput is the ordinary metadata edit command. Nil fields mean that the
+// caller did not submit that field and the product value must be preserved.
+// RAG Profile is intentionally absent: changing index semantics is a separate
+// command and is not part of ordinary knowledge-base editing.
+type UpdateInput struct {
+	Name           *string
+	Description    *string
+	DescriptionSet bool
 }
 
 type PageQuery struct {
@@ -72,9 +80,10 @@ type Page struct {
 }
 
 type SyncFailure struct {
-	Stage   string
-	Code    string
-	Message string
+	Stage     string
+	Code      string
+	Message   string
+	RequestID string
 }
 
 type AuditEvent = audit.Event
@@ -100,7 +109,7 @@ type DeletionStore interface {
 
 type RAGClient interface {
 	Register(context.Context, ragclient.Registration) (ragclient.Projection, bool, error)
-	Update(context.Context, ragclient.Registration) (ragclient.Projection, bool, error)
+	Update(context.Context, ragclient.UpdateRequest) (ragclient.Projection, bool, error)
 }
 
 type DeletionRAGClient interface {
@@ -112,6 +121,7 @@ type SyncOperationError struct {
 	Code       string
 	Message    string
 	Stage      string
+	RequestID  string
 	Cause      error
 }
 
@@ -166,7 +176,7 @@ func encodeULID(value [16]byte, alphabet string) string {
 // one place.
 func NewPrefixedULID(prefix string) (string, error) { return newPrefixedULID(prefix) }
 
-func normalizeInput(input CreateInput) (CreateInput, error) {
+func normalizeCreateInput(input CreateInput) (CreateInput, error) {
 	input.Name = strings.TrimSpace(input.Name)
 	if input.Name == "" || len([]rune(input.Name)) > 200 {
 		return CreateInput{}, ErrInvalid
@@ -179,14 +189,28 @@ func normalizeInput(input CreateInput) (CreateInput, error) {
 			input.Description = &description
 		}
 	}
-	if input.RAGProfileID == "" {
-		input.RAGProfileID = DefaultRAGProfileID
+	return input, nil
+}
+
+func normalizeUpdateInput(input UpdateInput) (UpdateInput, error) {
+	if input.Name != nil {
+		name := strings.TrimSpace(*input.Name)
+		if name == "" || len([]rune(name)) > 200 {
+			return UpdateInput{}, ErrInvalid
+		}
+		input.Name = &name
 	}
-	if input.RAGProfileVersion == 0 {
-		input.RAGProfileVersion = DefaultRAGProfileVersion
+	if input.Description != nil {
+		input.DescriptionSet = true
+		description := strings.TrimSpace(*input.Description)
+		if description == "" {
+			input.Description = nil
+		} else {
+			input.Description = &description
+		}
 	}
-	if input.RAGProfileVersion < 1 || strings.TrimSpace(input.RAGProfileID) == "" {
-		return CreateInput{}, ErrInvalid
+	if input.Name == nil && !input.DescriptionSet {
+		return UpdateInput{}, ErrInvalid
 	}
 	return input, nil
 }

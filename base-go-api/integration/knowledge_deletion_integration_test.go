@@ -145,7 +145,7 @@ type integrationDeleteRAG struct {
 func (r *integrationDeleteRAG) Register(context.Context, ragclient.Registration) (ragclient.Projection, bool, error) {
 	return ragclient.Projection{}, false, nil
 }
-func (r *integrationDeleteRAG) Update(context.Context, ragclient.Registration) (ragclient.Projection, bool, error) {
+func (r *integrationDeleteRAG) Update(context.Context, ragclient.UpdateRequest) (ragclient.Projection, bool, error) {
 	return ragclient.Projection{}, false, nil
 }
 func (r *integrationDeleteRAG) UploadDocument(context.Context, ragclient.DocumentUpload) (ragclient.DocumentProjection, error) {

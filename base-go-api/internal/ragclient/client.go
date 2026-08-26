@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,12 +30,25 @@ type Registration struct {
 	DefaultRAGProfile ProfileReference `json:"default_rag_profile"`
 }
 
+// UpdateRequest is the ordinary metadata update contract. The Profile is
+// deliberately absent; switching index semantics requires a future explicit
+// command and must never be smuggled through PUT metadata editing.
+type UpdateRequest struct {
+	KnowledgeBaseID string `json:"-"`
+	Name            string `json:"name"`
+	// The nil value is an explicit clear for ordinary updates, so it must be
+	// serialized as JSON null instead of being omitted.
+	Description *string `json:"description"`
+}
+
 type Projection struct {
 	KnowledgeBaseID     string           `json:"knowledge_base_id"`
 	Name                string           `json:"name"`
 	Description         *string          `json:"description"`
 	Status              string           `json:"status"`
 	DefaultRAGProfile   ProfileReference `json:"default_rag_profile"`
+	CreatedAt           time.Time        `json:"created_at"`
+	UpdatedAt           time.Time        `json:"updated_at"`
 	ActiveIndexVersion  int              `json:"active_index_version"`
 	EmbeddingModelAlias string           `json:"embedding_model_alias"`
 	EmbeddingDimension  *int             `json:"embedding_dimension"`
@@ -45,6 +59,7 @@ type Error struct {
 	Code       string
 	Message    string
 	Stage      string
+	Retryable  bool
 	RequestID  string
 	Details    map[string]any
 }
@@ -67,6 +82,15 @@ type Client struct {
 	apiKey     string
 	httpClient *http.Client
 }
+
+// These headers carry the absolute upstream deadline and the remaining
+// budget observed immediately before the Go client writes the request. The
+// absolute value lets RAG account for transport time; the relative value is a
+// compatibility aid for proxies that only understand a timeout budget.
+const (
+	RequestDeadlineHeader = "X-Request-Deadline"
+	RequestTimeoutHeader  = "X-Request-Timeout-Ms"
+)
 
 func NewClient(baseURL, apiKey string) (*Client, error) {
 	return NewClientWithTimeout(baseURL, apiKey, 0)
@@ -103,10 +127,13 @@ func (c *Client) Register(ctx context.Context, registration Registration) (Proje
 	return projection, statusCode == http.StatusCreated, nil
 }
 
-func (c *Client) Update(ctx context.Context, registration Registration) (Projection, bool, error) {
-	path := "/v1/knowledge-bases/" + url.PathEscape(registration.KnowledgeBaseID)
-	registration.KnowledgeBaseID = ""
-	response, statusCode, err := c.do(ctx, http.MethodPut, path, registration)
+func (c *Client) Update(ctx context.Context, request UpdateRequest) (Projection, bool, error) {
+	if strings.TrimSpace(request.KnowledgeBaseID) == "" || strings.TrimSpace(request.Name) == "" {
+		return Projection{}, false, &Error{Code: "RAG_REQUEST_INVALID", Message: "RAG 知识库更新参数无效", Stage: "request"}
+	}
+	path := "/v1/knowledge-bases/" + url.PathEscape(request.KnowledgeBaseID)
+	request.KnowledgeBaseID = ""
+	response, statusCode, err := c.do(ctx, http.MethodPut, path, request)
 	if err != nil {
 		return Projection{}, false, err
 	}
@@ -136,6 +163,10 @@ func (c *Client) DeleteKnowledgeBase(ctx context.Context, knowledgeBaseID string
 }
 
 func (c *Client) do(ctx context.Context, method, path string, payload any) ([]byte, int, error) {
+	return c.doWithHeaders(ctx, method, path, payload, nil)
+}
+
+func (c *Client) doWithHeaders(ctx context.Context, method, path string, payload any, extraHeaders map[string]string) ([]byte, int, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, 0, &Error{Code: "RAG_REQUEST_INVALID", Message: "RAG 请求参数无效", Stage: "request"}
@@ -152,14 +183,27 @@ func (c *Client) do(ctx context.Context, method, path string, payload any) ([]by
 	if requestID := platformhttp.RequestIDFromContext(ctx); requestID != "" {
 		request.Header.Set(platformhttp.RequestIDHeader, requestID)
 	}
+	if deadline, ok := ctx.Deadline(); ok {
+		request.Header.Set(RequestDeadlineHeader, deadline.UTC().Format(time.RFC3339Nano))
+		remaining := time.Until(deadline)
+		if remaining < 0 {
+			remaining = 0
+		}
+		request.Header.Set(RequestTimeoutHeader, strconv.FormatInt(int64((remaining+time.Millisecond-1)/time.Millisecond), 10))
+	}
+	for key, value := range extraHeaders {
+		if strings.TrimSpace(value) != "" {
+			request.Header.Set(key, value)
+		}
+	}
 
 	response, err := c.httpClient.Do(request)
 	if err != nil {
 		requestID := platformhttp.RequestIDFromContext(ctx)
 		if isTimeoutError(ctx, err) {
-			return nil, 0, &Error{Code: "RAG_DEPENDENCY_TIMEOUT", Message: "RAG 服务请求超时", Stage: "dependency", RequestID: requestID}
+			return nil, 0, &Error{Code: "RAG_DEPENDENCY_TIMEOUT", Message: "RAG 服务请求超时", Stage: "dependency", Retryable: true, RequestID: requestID}
 		}
-		return nil, 0, &Error{Code: "RAG_DEPENDENCY_UNAVAILABLE", Message: "RAG 服务不可用", Stage: "dependency", RequestID: requestID}
+		return nil, 0, &Error{Code: "RAG_DEPENDENCY_UNAVAILABLE", Message: "RAG 服务不可用", Stage: "dependency", Retryable: true, RequestID: requestID}
 	}
 	defer response.Body.Close()
 	responseBody, err := readResponseBody(response)
@@ -197,14 +241,23 @@ func decodeRAGError(body []byte, statusCode int) error {
 	var envelope struct {
 		RequestID string `json:"request_id"`
 		Error     struct {
-			Code    string         `json:"code"`
-			Message string         `json:"message"`
-			Stage   string         `json:"stage"`
-			Details map[string]any `json:"details"`
+			Code      string         `json:"code"`
+			Message   string         `json:"message"`
+			Stage     string         `json:"stage"`
+			Retryable bool           `json:"retryable"`
+			Details   map[string]any `json:"details"`
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(body, &envelope); err != nil || envelope.Error.Code == "" {
 		return &Error{StatusCode: statusCode, Code: "RAG_DEPENDENCY_ERROR", Message: "RAG 请求失败", Stage: "dependency", RequestID: envelope.RequestID}
 	}
-	return &Error{StatusCode: statusCode, Code: envelope.Error.Code, Message: envelope.Error.Message, Stage: envelope.Error.Stage, RequestID: envelope.RequestID, Details: envelope.Error.Details}
+	return &Error{
+		StatusCode: statusCode,
+		Code:       envelope.Error.Code,
+		Message:    envelope.Error.Message,
+		Stage:      envelope.Error.Stage,
+		Retryable:  envelope.Error.Retryable,
+		RequestID:  envelope.RequestID,
+		Details:    envelope.Error.Details,
+	}
 }

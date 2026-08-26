@@ -16,15 +16,28 @@ import (
 
 // IndexVersion is the accepted RAG document index version projection.
 type IndexVersion struct {
-	Version    int    `json:"version"`
-	Status     string `json:"status"`
-	ChunkCount *int   `json:"chunk_count"`
+	Version    int        `json:"version"`
+	Status     string     `json:"status"`
+	ChunkCount *int       `json:"chunk_count"`
+	CreatedAt  *time.Time `json:"created_at,omitempty"`
 }
 
 // IndexJob is the durable RAG indexing task projection.
 type IndexJob struct {
-	JobID  string `json:"job_id"`
-	Status string `json:"status"`
+	JobID           string       `json:"job_id"`
+	DocumentID      string       `json:"document_id"`
+	KnowledgeBaseID string       `json:"knowledge_base_id"`
+	Status          string       `json:"status"`
+	Attempts        int          `json:"attempts"`
+	QueuedAt        *time.Time   `json:"queued_at"`
+	StartedAt       *time.Time   `json:"started_at"`
+	FinishedAt      *time.Time   `json:"finished_at"`
+	ErrorCode       string       `json:"error_code,omitempty"`
+	ErrorStage      string       `json:"error_stage,omitempty"`
+	ErrorMessage    string       `json:"error_message,omitempty"`
+	Error           *StatusError `json:"error,omitempty"`
+	LeaseExpiresAt  *time.Time   `json:"lease_expires_at,omitempty"`
+	LastClaimedBy   *string      `json:"last_claimed_by,omitempty"`
 }
 
 // IndexVersionStatus is the latest execution status of one document index
@@ -50,6 +63,8 @@ type IndexJobStatus struct {
 	ErrorStage      string       `json:"error_stage"`
 	ErrorMessage    string       `json:"error_message"`
 	Error           *StatusError `json:"error"`
+	LeaseExpiresAt  *time.Time   `json:"lease_expires_at"`
+	LastClaimedBy   *string      `json:"last_claimed_by"`
 }
 
 // StatusError contains only the stable, safe-to-display execution failure.
@@ -85,7 +100,10 @@ type DocumentProjection struct {
 	ContentHash        string         `json:"content_hash"`
 	Status             string         `json:"status"`
 	ActiveIndexVersion *int           `json:"active_index_version"`
+	ActiveChunkCount   *int           `json:"active_chunk_count"`
 	Metadata           map[string]any `json:"metadata"`
+	CreatedAt          time.Time      `json:"created_at"`
+	UpdatedAt          time.Time      `json:"updated_at"`
 	IndexVersion       IndexVersion   `json:"index_version"`
 	IndexJob           IndexJob       `json:"index_job"`
 }
@@ -107,8 +125,17 @@ type DocumentUpload struct {
 // document. The RAG endpoint is idempotent: a missing projection is treated as
 // already cleaned so a lost response can be safely retried by Go.
 func (c *Client) DeleteDocument(ctx context.Context, knowledgeBaseID, documentID string) error {
+	return c.DeleteDocumentWithKey(ctx, knowledgeBaseID, documentID, "")
+}
+
+// DeleteDocumentWithKey carries an explicit delete command key. RAG treats a
+// missing projection as already cleaned, so the command remains idempotent
+// even when the caller has to retry after a lost response.
+func (c *Client) DeleteDocumentWithKey(ctx context.Context, knowledgeBaseID, documentID, idempotencyKey string) error {
 	path := "/v1/knowledge-bases/" + url.PathEscape(knowledgeBaseID) + "/documents/" + url.PathEscape(documentID)
-	body, statusCode, err := c.do(ctx, http.MethodDelete, path, nil)
+	body, statusCode, err := c.doWithHeaders(ctx, http.MethodDelete, path, nil, map[string]string{
+		"Idempotency-Key": strings.TrimSpace(idempotencyKey),
+	})
 	if err != nil {
 		return err
 	}
@@ -160,11 +187,20 @@ func (c *Client) GetIndexJobStatus(ctx context.Context, jobID string) (IndexJobS
 // ReindexDocument asks RAG to create a new index version and queued job for
 // an already accepted document whose prior execution has failed.
 func (c *Client) ReindexDocument(ctx context.Context, knowledgeBaseID, documentID string) (DocumentProjection, error) {
+	return c.ReindexDocumentWithKey(ctx, knowledgeBaseID, documentID, "")
+}
+
+// ReindexDocumentWithKey carries the product retry command's idempotency key
+// to RAG. The key is optional for compatibility with background recovery;
+// the stable document ID still scopes the execution-side command.
+func (c *Client) ReindexDocumentWithKey(ctx context.Context, knowledgeBaseID, documentID, idempotencyKey string) (DocumentProjection, error) {
 	if strings.TrimSpace(knowledgeBaseID) == "" || strings.TrimSpace(documentID) == "" {
 		return DocumentProjection{}, &Error{Code: "RAG_REQUEST_INVALID", Message: "RAG 文档重试参数无效", Stage: "request"}
 	}
 	path := "/v1/knowledge-bases/" + url.PathEscape(knowledgeBaseID) + "/documents/" + url.PathEscape(documentID) + "/reindex"
-	body, statusCode, err := c.do(ctx, http.MethodPost, path, nil)
+	body, statusCode, err := c.doWithHeaders(ctx, http.MethodPost, path, nil, map[string]string{
+		"Idempotency-Key": strings.TrimSpace(idempotencyKey),
+	})
 	if err != nil {
 		return DocumentProjection{}, err
 	}
@@ -224,13 +260,26 @@ func (c *Client) UploadDocument(ctx context.Context, upload DocumentUpload) (Doc
 	response, err := c.httpClient.Do(request)
 	if err != nil {
 		_ = pipeReader.Close()
-		return DocumentProjection{}, &Error{Code: "RAG_DEPENDENCY_UNAVAILABLE", Message: "RAG 服务不可用", Stage: "dependency"}
+		requestID := platformhttp.RequestIDFromContext(ctx)
+		if isTimeoutError(ctx, err) {
+			return DocumentProjection{}, &Error{
+				Code: "RAG_DEPENDENCY_TIMEOUT", Message: "RAG 服务请求超时", Stage: "dependency",
+				Retryable: true, RequestID: requestID,
+			}
+		}
+		return DocumentProjection{}, &Error{
+			Code: "RAG_DEPENDENCY_UNAVAILABLE", Message: "RAG 服务不可用", Stage: "dependency",
+			Retryable: true, RequestID: requestID,
+		}
 	}
 	defer response.Body.Close()
 	responseBody, readErr := readResponseBody(response)
 	_ = pipeReader.Close()
 	if readErr != nil {
-		return DocumentProjection{}, &Error{StatusCode: response.StatusCode, Code: "RAG_DEPENDENCY_ERROR", Message: "RAG 响应无法读取", Stage: "dependency"}
+		return DocumentProjection{}, &Error{
+			StatusCode: response.StatusCode, Code: "RAG_DEPENDENCY_ERROR", Message: "RAG 响应无法读取",
+			Stage: "dependency", Retryable: true, RequestID: platformhttp.RequestIDFromContext(ctx),
+		}
 	}
 	select {
 	case writeErr := <-writeDone:
@@ -292,10 +341,26 @@ func decodeDocumentProjection(body []byte, statusCode int) (DocumentProjection, 
 		return DocumentProjection{}, decodeRAGError(body, statusCode)
 	}
 	var projection DocumentProjection
-	if err := json.Unmarshal(body, &projection); err != nil || projection.DocumentID == "" || projection.KnowledgeBaseID == "" {
+	if err := json.Unmarshal(body, &projection); err != nil || !validDocumentProjection(projection) {
 		return DocumentProjection{}, &Error{StatusCode: statusCode, Code: "RAG_DEPENDENCY_ERROR", Message: "RAG 响应无效", Stage: "dependency"}
 	}
 	return projection, nil
+}
+
+func validDocumentProjection(value DocumentProjection) bool {
+	if value.DocumentID == "" || value.KnowledgeBaseID == "" {
+		return false
+	}
+	if value.Status != "" && !validExecutionStatus(value.Status) {
+		return false
+	}
+	if value.IndexVersion.Status != "" && !validExecutionStatus(value.IndexVersion.Status) {
+		return false
+	}
+	if value.IndexJob.Status != "" && !validExecutionStatus(value.IndexJob.Status) {
+		return false
+	}
+	return true
 }
 
 func decodeDocumentStatus(body []byte, statusCode int) (DocumentStatus, error) {
@@ -331,10 +396,12 @@ func validDocumentStatus(value DocumentStatus) bool {
 }
 
 func validExecutionStatus(value string) bool {
-	switch value {
-	case "queued", "running", "succeeded", "failed":
-		return true
-	default:
-		return false
+	for _, allowed := range executionStatusValues {
+		if value == allowed {
+			return true
+		}
 	}
+	return false
 }
+
+var executionStatusValues = []string{"queued", "running", "succeeded", "failed"}

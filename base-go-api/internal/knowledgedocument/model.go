@@ -25,12 +25,36 @@ const (
 	IndexStatusFailed    = "failed"
 )
 
+var productStatuses = map[string]struct{}{
+	ProductStatusActive:   {},
+	ProductStatusDeleting: {},
+	ProductStatusDeleted:  {},
+}
+
+var indexStatuses = map[string]struct{}{
+	IndexStatusPending:   {},
+	IndexStatusQueued:    {},
+	IndexStatusRunning:   {},
+	IndexStatusSucceeded: {},
+	IndexStatusFailed:    {},
+}
+
 var (
 	ErrNotFound              = errorText("知识文档不存在")
 	ErrInvalid               = errorText("知识文档参数错误")
 	ErrKnowledgeBaseNotFound = errorText("知识库不存在或不可管理")
 	ErrConflict              = errorText("知识文档已存在或内容冲突")
 )
+
+func isProductStatus(value string) bool {
+	_, ok := productStatuses[value]
+	return ok
+}
+
+func isIndexStatus(value string) bool {
+	_, ok := indexStatuses[value]
+	return ok
+}
 
 // errorText keeps sentinel errors package-local without exposing a second
 // domain error type to handlers.
@@ -46,8 +70,8 @@ type Document struct {
 	MimeType              string     `gorm:"column:mime_type" json:"mimeType"`
 	FileSize              int64      `gorm:"column:file_size" json:"fileSize"`
 	FileMD5               string     `gorm:"column:file_md5" json:"-"`
-	Status                string     `gorm:"column:status" json:"status"`
-	IndexStatus           string     `gorm:"column:index_status" json:"indexStatus"`
+	Status                string     `gorm:"column:status" json:"status" enums:"active,deleting,deleted"`
+	IndexStatus           string     `gorm:"column:index_status" json:"indexStatus" enums:"pending,queued,running,succeeded,failed"`
 	IdempotencyKey        string     `gorm:"column:idempotency_key" json:"-"`
 	Metadata              string     `gorm:"column:metadata" json:"-"`
 	RAGIndexVersion       *int       `gorm:"column:rag_index_version" json:"ragIndexVersion,omitempty"`
@@ -94,15 +118,18 @@ type Page struct {
 }
 
 type SyncFailure struct {
-	Stage   string
-	Code    string
-	Message string
+	Stage     string
+	Code      string
+	Message   string
+	Retryable bool
 }
 
 type SyncOperationError struct {
 	Code       string
 	Message    string
 	Stage      string
+	Retryable  bool
+	RequestID  string
 	HTTPStatus int
 	Cause      error
 }
@@ -167,6 +194,21 @@ type ReindexRAGClient interface {
 	ReindexDocument(context.Context, string, string) (ragclient.DocumentProjection, error)
 }
 
+// IdempotentReindexRAGClient is implemented by the HTTP client that can carry
+// the browser's retry command key across the Go/RAG boundary. The legacy
+// method remains a compatibility fallback for narrow test doubles and older
+// clients.
+type IdempotentReindexRAGClient interface {
+	ReindexDocumentWithKey(context.Context, string, string, string) (ragclient.DocumentProjection, error)
+}
+
 type DeletionRAGClient interface {
 	DeleteDocument(context.Context, string, string) error
+}
+
+// IdempotentDeletionRAGClient carries an explicit delete command key when the
+// caller retries after a lost response. The legacy method remains the
+// compatibility fallback for background recovery and narrow test doubles.
+type IdempotentDeletionRAGClient interface {
+	DeleteDocumentWithKey(context.Context, string, string, string) error
 }

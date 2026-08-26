@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	platformhttp "github.com/EziosWJ/base-project-golang/base-go-api/internal/platform/http"
 )
@@ -69,6 +70,30 @@ func TestClientChatPropagatesRequestIDAndDecodesTrialEnvelope(t *testing.T) {
 	}
 	if result.RequestID != "req_trial" || !result.RerankerDegraded || result.Citations[0].DocumentID != "doc_a" {
 		t.Fatalf("result = %#v, want request ID, degradation and citation", result)
+	}
+}
+
+func TestClientChatPropagatesRemainingDeadlineWithoutRetry(t *testing.T) {
+	client, err := NewClient("https://rag.test", "chat-secret")
+	if err != nil {
+		t.Fatalf("NewClient() error = %v", err)
+	}
+	client.httpClient = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Header.Get(RequestDeadlineHeader) == "" {
+			t.Fatal("request deadline header is empty")
+		}
+		if request.Header.Get(RequestTimeoutHeader) == "" {
+			t.Fatal("request timeout header is empty")
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`{"request_id":"req_deadline","status":"answered","answer":"答案","citations":[],"reranker_degraded":false,"usage":{},"timings_ms":{"total":1},"finish_reason":"stop","invalid_citation_ids":[]}`)),
+		}, nil
+	})}
+	ctx, cancel := context.WithTimeout(platformhttp.ContextWithRequestID(context.Background(), "req_deadline"), time.Second)
+	defer cancel()
+	if _, err := client.Chat(ctx, ChatRequest{Query: "问题", KnowledgeBaseIDs: []string{"kb_a"}}); err != nil {
+		t.Fatalf("Chat() error = %v", err)
 	}
 }
 

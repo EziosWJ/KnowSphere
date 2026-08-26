@@ -36,7 +36,6 @@ type trialRequest struct {
 	Query            string         `json:"query"`
 	KnowledgeBaseIDs []string       `json:"knowledgeBaseIds"`
 	MetadataFilter   map[string]any `json:"metadataFilter"`
-	Debug            bool           `json:"debug"`
 }
 
 // ask godoc
@@ -44,13 +43,13 @@ type trialRequest struct {
 // @Tags 知识库试问
 // @Security BearerAuth
 // @Param request body trialRequest true "知识库试问"
-// @Success 200 {object} trialEnvelope
-// @Failure 400 {object} trialEnvelope
-// @Failure 401 {object} trialEnvelope
-// @Failure 403 {object} trialEnvelope
-// @Failure 422 {object} trialEnvelope
-// @Failure 502 {object} trialEnvelope
-// @Failure 504 {object} trialEnvelope
+// @Success 200 {object} trialResponseEnvelope
+// @Failure 400 {object} trialErrorEnvelope
+// @Failure 401 {object} trialErrorEnvelope
+// @Failure 403 {object} trialErrorEnvelope
+// @Failure 422 {object} trialErrorEnvelope
+// @Failure 502 {object} trialErrorEnvelope
+// @Failure 504 {object} trialErrorEnvelope
 // @Router /api/v1/knowledge-bases/chat [post]
 func (h *TrialHandler) ask(c *gin.Context) {
 	var body trialRequest
@@ -67,7 +66,8 @@ func (h *TrialHandler) ask(c *gin.Context) {
 		Query:            body.Query,
 		KnowledgeBaseIDs: body.KnowledgeBaseIDs,
 		MetadataFilter:   body.MetadataFilter,
-		Debug:            body.Debug,
+		// Product trial is intentionally non-debug and non-streaming.
+		Debug: false,
 	})
 	if err != nil {
 		writeTrialError(c, err)
@@ -76,17 +76,24 @@ func (h *TrialHandler) ask(c *gin.Context) {
 	platformhttp.OK(c, result)
 }
 
-type trialEnvelope struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-	Data    any    `json:"data"`
+type trialResponseEnvelope struct {
+	Code    int         `json:"code"`
+	Message string      `json:"message"`
+	Data    TrialResult `json:"data"`
 }
 
 type trialErrorDetail struct {
 	Code       string   `json:"code"`
 	Stage      string   `json:"stage"`
+	Retryable  bool     `json:"retryable"`
 	RequestID  string   `json:"requestId,omitempty"`
 	ProblemIDs []string `json:"problemIds,omitempty"`
+}
+
+type trialErrorEnvelope struct {
+	Code    int              `json:"code"`
+	Message string           `json:"message"`
+	Data    trialErrorDetail `json:"data"`
 }
 
 func writeTrialError(c *gin.Context, err error) {
@@ -103,21 +110,21 @@ func writeTrialError(c *gin.Context, err error) {
 			statusCode = http.StatusUnprocessableEntity
 		}
 		message = rejected.Message
-		detail = trialErrorDetail{Code: rejected.Code, Stage: rejected.Stage, RequestID: rejected.RequestID, ProblemIDs: rejected.ProblemIDs}
+		detail = trialErrorDetail{Code: rejected.Code, Stage: rejected.Stage, Retryable: rejected.Retryable, RequestID: rejected.RequestID, ProblemIDs: rejected.ProblemIDs}
 	case errors.As(err, &dependency):
 		statusCode = dependency.HTTPStatus
 		if statusCode == 0 {
 			statusCode = http.StatusBadGateway
 		}
 		message = dependency.Message
-		detail = trialErrorDetail{Code: dependency.Code, Stage: dependency.Stage, RequestID: dependency.RequestID, ProblemIDs: dependency.ProblemIDs}
+		detail = trialErrorDetail{Code: dependency.Code, Stage: dependency.Stage, Retryable: dependency.Retryable, RequestID: dependency.RequestID, ProblemIDs: dependency.ProblemIDs}
 	case errors.As(err, &lookup):
 		statusCode = lookup.HTTPStatus
 		if statusCode == 0 {
 			statusCode = http.StatusInternalServerError
 		}
 		message = lookup.Message
-		detail = trialErrorDetail{Code: lookup.Code, Stage: lookup.Stage, RequestID: platformhttp.RequestIDFromContext(c.Request.Context())}
+		detail = trialErrorDetail{Code: lookup.Code, Stage: lookup.Stage, Retryable: lookup.Retryable, RequestID: lookup.RequestID}
 	default:
 		message = "系统错误"
 	}

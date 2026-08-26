@@ -85,6 +85,9 @@ type RAGConfig struct {
 	BaseURL        string                  `koanf:"base_url"`
 	APIKey         string                  `koanf:"api_key"`
 	Timeout        time.Duration           `koanf:"timeout"`
+	RequestBudget  time.Duration           `koanf:"request_budget"`
+	ResponseMargin time.Duration           `koanf:"response_margin"`
+	CleanupMargin  time.Duration           `koanf:"cleanup_margin"`
 	Reconciliation RAGReconciliationConfig `koanf:"reconciliation"`
 }
 
@@ -204,8 +207,24 @@ func (c Config) Validate() error {
 	if c.RAG.Timeout <= 0 {
 		errs = append(errs, errors.New("rag.timeout must be greater than zero"))
 	}
-	if c.HTTP.WriteTimeout > 0 && c.RAG.Timeout > 0 && c.HTTP.WriteTimeout <= c.RAG.Timeout {
-		errs = append(errs, errors.New("http.write_timeout must be greater than rag.timeout"))
+	if c.RAG.RequestBudget <= 0 {
+		errs = append(errs, errors.New("rag.request_budget must be greater than zero"))
+	}
+	if c.RAG.ResponseMargin < 0 {
+		errs = append(errs, errors.New("rag.response_margin must not be negative"))
+	}
+	if c.RAG.CleanupMargin < 0 {
+		errs = append(errs, errors.New("rag.cleanup_margin must not be negative"))
+	}
+	if c.RAG.RequestBudget > 0 && c.RAG.Timeout > c.RAG.RequestBudget {
+		errs = append(errs, errors.New("rag.timeout must not exceed rag.request_budget"))
+	}
+	if c.RAG.RequestBudget > 0 && c.RAG.CleanupMargin >= c.RAG.RequestBudget {
+		errs = append(errs, errors.New("rag.cleanup_margin must be less than rag.request_budget"))
+	}
+	if c.HTTP.WriteTimeout > 0 && c.RAG.RequestBudget > 0 && c.RAG.ResponseMargin >= 0 &&
+		c.HTTP.WriteTimeout <= c.RAG.RequestBudget+c.RAG.ResponseMargin {
+		errs = append(errs, errors.New("http.write_timeout must exceed rag.request_budget plus rag.response_margin"))
 	}
 	if c.RAG.Reconciliation.Interval <= 0 {
 		errs = append(errs, errors.New("rag.reconciliation.interval must be greater than zero"))

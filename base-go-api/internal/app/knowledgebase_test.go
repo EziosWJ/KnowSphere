@@ -66,6 +66,6 @@ type emptyRAGClient struct{}
 func (emptyRAGClient) Register(context.Context, ragclient.Registration) (ragclient.Projection, bool, error) {
 	return ragclient.Projection{}, false, nil
 }
-func (emptyRAGClient) Update(context.Context, ragclient.Registration) (ragclient.Projection, bool, error) {
+func (emptyRAGClient) Update(context.Context, ragclient.UpdateRequest) (ragclient.Projection, bool, error) {
 	return ragclient.Projection{}, false, nil
 }

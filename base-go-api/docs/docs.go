@@ -3490,7 +3490,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/knowledgebase.apiEnvelope"
+                            "$ref": "#/definitions/knowledgebase.knowledgeBasePageResponseEnvelope"
                         }
                     },
                     "401": {
@@ -3519,12 +3519,12 @@ const docTemplate = `{
                 "summary": "创建产品知识库",
                 "parameters": [
                     {
-                        "description": "知识库",
+                        "description": "知识库创建字段",
                         "name": "request",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/knowledgebase.request"
+                            "$ref": "#/definitions/knowledgebase.createRequest"
                         }
                     }
                 ],
@@ -3532,7 +3532,7 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/knowledgebase.apiEnvelope"
+                            "$ref": "#/definitions/knowledgebase.knowledgeBaseResponseEnvelope"
                         }
                     },
                     "400": {
@@ -3600,43 +3600,43 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/knowledgebase.trialEnvelope"
+                            "$ref": "#/definitions/knowledgebase.trialResponseEnvelope"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/knowledgebase.trialEnvelope"
+                            "$ref": "#/definitions/knowledgebase.trialErrorEnvelope"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/knowledgebase.trialEnvelope"
+                            "$ref": "#/definitions/knowledgebase.trialErrorEnvelope"
                         }
                     },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
-                            "$ref": "#/definitions/knowledgebase.trialEnvelope"
+                            "$ref": "#/definitions/knowledgebase.trialErrorEnvelope"
                         }
                     },
                     "422": {
                         "description": "Unprocessable Entity",
                         "schema": {
-                            "$ref": "#/definitions/knowledgebase.trialEnvelope"
+                            "$ref": "#/definitions/knowledgebase.trialErrorEnvelope"
                         }
                     },
                     "502": {
                         "description": "Bad Gateway",
                         "schema": {
-                            "$ref": "#/definitions/knowledgebase.trialEnvelope"
+                            "$ref": "#/definitions/knowledgebase.trialErrorEnvelope"
                         }
                     },
                     "504": {
                         "description": "Gateway Timeout",
                         "schema": {
-                            "$ref": "#/definitions/knowledgebase.trialEnvelope"
+                            "$ref": "#/definitions/knowledgebase.trialErrorEnvelope"
                         }
                     }
                 }
@@ -3666,7 +3666,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/knowledgebase.apiEnvelope"
+                            "$ref": "#/definitions/knowledgebase.knowledgeBaseResponseEnvelope"
                         }
                     },
                     "401": {
@@ -3708,12 +3708,12 @@ const docTemplate = `{
                         "required": true
                     },
                     {
-                        "description": "知识库",
+                        "description": "知识库普通编辑字段",
                         "name": "request",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/knowledgebase.request"
+                            "$ref": "#/definitions/knowledgebase.updateRequest"
                         }
                     }
                 ],
@@ -3721,7 +3721,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/knowledgebase.apiEnvelope"
+                            "$ref": "#/definitions/knowledgebase.knowledgeBaseResponseEnvelope"
                         }
                     },
                     "400": {
@@ -4084,6 +4084,12 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "description": "删除命令幂等键",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
                         "description": "跨服务请求 ID",
                         "name": "X-Request-ID",
                         "in": "header"
@@ -4227,6 +4233,12 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "description": "重试命令幂等键",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
                         "description": "跨服务请求 ID",
                         "name": "X-Request-ID",
                         "in": "header"
@@ -4290,7 +4302,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/knowledgebase.apiEnvelope"
+                            "$ref": "#/definitions/knowledgebase.knowledgeBaseResponseEnvelope"
                         }
                     },
                     "401": {
@@ -4556,13 +4568,63 @@ const docTemplate = `{
                 }
             }
         },
+        "capability.CapabilitySet": {
+            "type": "object",
+            "properties": {
+                "indexing": {
+                    "$ref": "#/definitions/capability.Status"
+                },
+                "knowledge_management": {
+                    "$ref": "#/definitions/capability.Status"
+                },
+                "question_answering": {
+                    "$ref": "#/definitions/capability.Status"
+                },
+                "reranker": {
+                    "$ref": "#/definitions/capability.Status"
+                },
+                "worker": {
+                    "$ref": "#/definitions/capability.Status"
+                }
+            }
+        },
+        "capability.Report": {
+            "type": "object",
+            "properties": {
+                "capabilities": {
+                    "$ref": "#/definitions/capability.CapabilitySet"
+                }
+            }
+        },
+        "capability.Status": {
+            "type": "object",
+            "properties": {
+                "missing": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "optional": {
+                    "type": "boolean"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
         "capability.capabilityEnvelope": {
             "type": "object",
             "properties": {
                 "code": {
                     "type": "integer"
                 },
-                "data": {},
+                "data": {
+                    "$ref": "#/definitions/capability.Report"
+                },
                 "message": {
                     "type": "string"
                 }
@@ -4744,6 +4806,151 @@ const docTemplate = `{
                 }
             }
         },
+        "knowledgebase.KnowledgeBase": {
+            "type": "object",
+            "properties": {
+                "createdAt": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "embeddingDimension": {
+                    "type": "integer"
+                },
+                "embeddingModelAlias": {
+                    "type": "string"
+                },
+                "knowledgeBaseId": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "ragActiveIndexVersion": {
+                    "type": "integer"
+                },
+                "ragProfileId": {
+                    "type": "string"
+                },
+                "ragProfileVersion": {
+                    "type": "integer"
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "active",
+                        "deleted"
+                    ]
+                },
+                "syncErrorCode": {
+                    "type": "string"
+                },
+                "syncErrorMessage": {
+                    "type": "string"
+                },
+                "syncErrorStage": {
+                    "type": "string"
+                },
+                "syncStatus": {
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "succeeded",
+                        "failed"
+                    ]
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "knowledgebase.Page": {
+            "type": "object",
+            "properties": {
+                "page": {
+                    "type": "integer"
+                },
+                "pageSize": {
+                    "type": "integer"
+                },
+                "records": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/knowledgebase.KnowledgeBase"
+                    }
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "knowledgebase.TrialCitation": {
+            "type": "object",
+            "properties": {
+                "chunkId": {
+                    "type": "string"
+                },
+                "citationId": {
+                    "type": "string"
+                },
+                "documentId": {
+                    "type": "string"
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "knowledgebase.TrialResult": {
+            "type": "object",
+            "properties": {
+                "answer": {
+                    "type": "string"
+                },
+                "citations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/knowledgebase.TrialCitation"
+                    }
+                },
+                "degraded": {
+                    "type": "boolean"
+                },
+                "finishReason": {
+                    "type": "string"
+                },
+                "invalidCitationIds": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "requestId": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "answered",
+                        "insufficient"
+                    ]
+                },
+                "timingMs": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "usage": {
+                    "type": "object",
+                    "additionalProperties": {}
+                }
+            }
+        },
         "knowledgebase.apiEnvelope": {
             "type": "object",
             "properties": {
@@ -4756,7 +4963,7 @@ const docTemplate = `{
                 }
             }
         },
-        "knowledgebase.request": {
+        "knowledgebase.createRequest": {
             "type": "object",
             "properties": {
                 "description": {
@@ -4764,22 +4971,69 @@ const docTemplate = `{
                 },
                 "name": {
                     "type": "string"
-                },
-                "ragProfileId": {
-                    "type": "string"
-                },
-                "ragProfileVersion": {
-                    "type": "integer"
                 }
             }
         },
-        "knowledgebase.trialEnvelope": {
+        "knowledgebase.knowledgeBasePageResponseEnvelope": {
             "type": "object",
             "properties": {
                 "code": {
                     "type": "integer"
                 },
-                "data": {},
+                "data": {
+                    "$ref": "#/definitions/knowledgebase.Page"
+                },
+                "message": {
+                    "type": "string"
+                }
+            }
+        },
+        "knowledgebase.knowledgeBaseResponseEnvelope": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "integer"
+                },
+                "data": {
+                    "$ref": "#/definitions/knowledgebase.KnowledgeBase"
+                },
+                "message": {
+                    "type": "string"
+                }
+            }
+        },
+        "knowledgebase.trialErrorDetail": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "problemIds": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "requestId": {
+                    "type": "string"
+                },
+                "retryable": {
+                    "type": "boolean"
+                },
+                "stage": {
+                    "type": "string"
+                }
+            }
+        },
+        "knowledgebase.trialErrorEnvelope": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "integer"
+                },
+                "data": {
+                    "$ref": "#/definitions/knowledgebase.trialErrorDetail"
+                },
                 "message": {
                     "type": "string"
                 }
@@ -4788,9 +5042,6 @@ const docTemplate = `{
         "knowledgebase.trialRequest": {
             "type": "object",
             "properties": {
-                "debug": {
-                    "type": "boolean"
-                },
                 "knowledgeBaseIds": {
                     "type": "array",
                     "items": {
@@ -4802,6 +5053,31 @@ const docTemplate = `{
                     "additionalProperties": {}
                 },
                 "query": {
+                    "type": "string"
+                }
+            }
+        },
+        "knowledgebase.trialResponseEnvelope": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "integer"
+                },
+                "data": {
+                    "$ref": "#/definitions/knowledgebase.TrialResult"
+                },
+                "message": {
+                    "type": "string"
+                }
+            }
+        },
+        "knowledgebase.updateRequest": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "name": {
                     "type": "string"
                 }
             }
@@ -4822,7 +5098,14 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "indexStatus": {
-                    "type": "string"
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "queued",
+                        "running",
+                        "succeeded",
+                        "failed"
+                    ]
                 },
                 "knowledgeBaseId": {
                     "type": "string"
@@ -4858,7 +5141,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "status": {
-                    "type": "string"
+                    "type": "string",
+                    "enum": [
+                        "active",
+                        "deleting",
+                        "deleted"
+                    ]
                 },
                 "syncErrorCode": {
                     "type": "string"

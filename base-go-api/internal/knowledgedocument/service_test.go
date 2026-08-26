@@ -13,6 +13,7 @@ import (
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/audit"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/filemgmt"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/knowledgebase"
+	platformhttp "github.com/EziosWJ/base-project-golang/base-go-api/internal/platform/http"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/ragclient"
 )
 
@@ -101,6 +102,31 @@ func TestRetryFailedDocumentCreatesRAGReindex(t *testing.T) {
 	}
 	if len(rag.requests) != 0 {
 		t.Fatalf("RAG uploads = %#v, want no upload reuse", rag.requests)
+	}
+}
+
+func TestRetryFailedDocumentPropagatesStableCommandKeyAndRequestID(t *testing.T) {
+	const knowledgeBaseID = "kb_retry_key"
+	const documentID = "doc_retry_key"
+	store := &fakeStore{documents: map[string]Document{
+		documentID: {
+			DocumentID: documentID, KnowledgeBaseID: knowledgeBaseID,
+			Status: ProductStatusActive, IndexStatus: IndexStatusFailed,
+		},
+	}}
+	rag := &fakeRAGClient{}
+	service, err := NewService(store, &fakeFileGateway{}, rag)
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+
+	ctx := platformhttp.ContextWithRequestID(context.Background(), "req-reindex-key")
+	_, err = service.RetryWithKey(ctx, audit.Metadata{}, knowledgeBaseID, documentID, "retry-command-1")
+	if err != nil {
+		t.Fatalf("RetryWithKey() error = %v", err)
+	}
+	if len(rag.reindexKeys) != 1 || rag.reindexKeys[0] != "retry-command-1" {
+		t.Fatalf("RAG reindex keys = %#v, want stable command key", rag.reindexKeys)
 	}
 }
 
@@ -202,7 +228,7 @@ func TestRefreshFailureRetainsLastKnownStatusAndExposesRefreshError(t *testing.T
 		},
 	}
 	rag := &fakeRAGClient{err: &ragclient.Error{
-		Code: "RAG_DEPENDENCY_UNAVAILABLE", Message: "RAG 服务不可用", Stage: "dependency",
+		Code: "RAG_DEPENDENCY_UNAVAILABLE", Message: "RAG 服务不可用", Stage: "dependency", Retryable: true,
 	}}
 	service, err := NewService(store, &fakeFileGateway{}, rag)
 	if err != nil {
@@ -217,7 +243,7 @@ func TestRefreshFailureRetainsLastKnownStatusAndExposesRefreshError(t *testing.T
 		t.Fatalf("value = %#v, want last running status", value)
 	}
 	var operationErr *SyncOperationError
-	if !errors.As(refreshErr, &operationErr) || operationErr.Stage != "refresh" {
+	if !errors.As(refreshErr, &operationErr) || operationErr.Stage != "refresh" || !operationErr.Retryable {
 		t.Fatalf("refresh error = %#v, want refresh stage", refreshErr)
 	}
 	if value.LastRefreshedAt == nil || value.SyncErrorCode != "RAG_DEPENDENCY_UNAVAILABLE" {
@@ -483,10 +509,11 @@ func (f *fakeStore) MarkRefreshFailure(_ context.Context, id string, failure Syn
 }
 
 type fakeRAGClient struct {
-	err       error
-	requests  []ragclient.DocumentUpload
-	reindexes []string
-	status    ragclient.DocumentStatus
+	err         error
+	requests    []ragclient.DocumentUpload
+	reindexes   []string
+	reindexKeys []string
+	status      ragclient.DocumentStatus
 }
 
 func (f *fakeRAGClient) UploadDocument(_ context.Context, request ragclient.DocumentUpload) (ragclient.DocumentProjection, error) {
@@ -520,6 +547,11 @@ func (f *fakeRAGClient) ReindexDocument(_ context.Context, knowledgeBaseID, docu
 		IndexVersion: ragclient.IndexVersion{Version: 2},
 		IndexJob:     ragclient.IndexJob{JobID: "job_reindex"},
 	}, nil
+}
+
+func (f *fakeRAGClient) ReindexDocumentWithKey(ctx context.Context, knowledgeBaseID, documentID, idempotencyKey string) (ragclient.DocumentProjection, error) {
+	f.reindexKeys = append(f.reindexKeys, idempotencyKey)
+	return f.ReindexDocument(ctx, knowledgeBaseID, documentID)
 }
 
 type readSeekCloser struct{ *strings.Reader }

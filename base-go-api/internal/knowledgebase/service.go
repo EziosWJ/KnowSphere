@@ -28,7 +28,7 @@ func NewService(store Store, rag RAGClient) (*Service, error) {
 }
 
 func (s *Service) Create(ctx context.Context, metadata AuditMetadata, input CreateInput) (*KnowledgeBase, error) {
-	input, err := normalizeInput(input)
+	input, err := normalizeCreateInput(input)
 	if err != nil {
 		return nil, err
 	}
@@ -42,8 +42,8 @@ func (s *Service) Create(ctx context.Context, metadata AuditMetadata, input Crea
 		Name:              input.Name,
 		Description:       input.Description,
 		Status:            ProductStatusActive,
-		RAGProfileID:      input.RAGProfileID,
-		RAGProfileVersion: input.RAGProfileVersion,
+		RAGProfileID:      DefaultRAGProfileID,
+		RAGProfileVersion: DefaultRAGProfileVersion,
 		SyncStatus:        SyncStatusPending,
 		CreatedAt:         now,
 		UpdatedAt:         now,
@@ -126,19 +126,28 @@ func (s *Service) Delete(ctx context.Context, metadata AuditMetadata, id string)
 	return deletionStore.MarkDeleted(ctx, id, event)
 }
 
-func (s *Service) Update(ctx context.Context, metadata AuditMetadata, id string, input CreateInput) (*KnowledgeBase, error) {
-	input, err := normalizeInput(input)
+func (s *Service) Update(ctx context.Context, metadata AuditMetadata, id string, input UpdateInput) (*KnowledgeBase, error) {
+	input, err := normalizeUpdateInput(input)
 	if err != nil {
 		return nil, err
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil, ErrInvalid
 	}
 	existing, err := s.store.Find(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	existing.Name = input.Name
-	existing.Description = input.Description
-	existing.RAGProfileID = input.RAGProfileID
-	existing.RAGProfileVersion = input.RAGProfileVersion
+	if existing == nil {
+		return nil, ErrNotFound
+	}
+	if input.Name != nil {
+		existing.Name = *input.Name
+	}
+	if input.Description != nil || input.DescriptionSet {
+		existing.Description = input.Description
+	}
 	existing.SyncStatus = SyncStatusPending
 	existing.SyncErrorStage, existing.SyncErrorCode, existing.SyncErrorMessage = "", "", ""
 	existing.UpdatedAt = s.now().UTC()
@@ -171,7 +180,7 @@ func (s *Service) registerAndMark(ctx context.Context, metadata AuditMetadata, v
 }
 
 func (s *Service) updateAndMark(ctx context.Context, metadata AuditMetadata, value KnowledgeBase, action string) (*KnowledgeBase, error) {
-	projection, _, err := s.rag.Update(ctx, toRegistration(value))
+	projection, _, err := s.rag.Update(ctx, toUpdateRequest(value))
 	if err != nil {
 		return s.markFailed(ctx, value.KnowledgeBaseID, err)
 	}
@@ -201,6 +210,7 @@ func (s *Service) markFailed(ctx context.Context, id string, err error) (*Knowle
 		Code:       failure.Code,
 		Message:    failure.Message,
 		Stage:      failure.Stage,
+		RequestID:  failure.RequestID,
 		Cause:      err,
 	}
 }
@@ -214,6 +224,14 @@ func toRegistration(value KnowledgeBase) ragclient.Registration {
 			ProfileID: value.RAGProfileID,
 			Version:   value.RAGProfileVersion,
 		},
+	}
+}
+
+func toUpdateRequest(value KnowledgeBase) ragclient.UpdateRequest {
+	return ragclient.UpdateRequest{
+		KnowledgeBaseID: value.KnowledgeBaseID,
+		Name:            value.Name,
+		Description:     value.Description,
 	}
 }
 
@@ -232,13 +250,15 @@ func syncFailure(err error) SyncFailure {
 		if stage == "" {
 			stage = "dependency"
 		}
-		return SyncFailure{Code: code, Message: message, Stage: stage}
+		return SyncFailure{Code: code, Message: message, Stage: stage, RequestID: ragErr.RequestID}
 	}
 	return SyncFailure{Code: "RAG_DEPENDENCY_ERROR", Message: ErrRAGDependency.Error(), Stage: "dependency"}
 }
 
 func syncHTTPStatus(code string) int {
 	switch code {
+	case "KNOWLEDGE_BASE_NOT_FOUND":
+		return 404
 	case "KNOWLEDGE_BASE_CONFLICT":
 		return 409
 	case "RAG_PROFILE_NOT_FOUND", "VALIDATION_ERROR":

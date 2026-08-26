@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	platformhttp "github.com/EziosWJ/base-project-golang/base-go-api/internal/platform/http"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/ragclient"
@@ -16,7 +17,9 @@ type TrialInput struct {
 	Query            string
 	KnowledgeBaseIDs []string
 	MetadataFilter   map[string]any
-	Debug            bool
+	// Debug is retained on the internal input for compatibility with callers,
+	// but the product trial command is deliberately always non-debug.
+	Debug bool
 }
 
 type TrialCitation struct {
@@ -29,7 +32,7 @@ type TrialCitation struct {
 
 type TrialResult struct {
 	RequestID          string             `json:"requestId"`
-	Status             string             `json:"status"`
+	Status             string             `json:"status" enums:"answered,insufficient"`
 	Answer             string             `json:"answer"`
 	Citations          []TrialCitation    `json:"citations"`
 	Degraded           bool               `json:"degraded"`
@@ -50,18 +53,48 @@ type TrialRAGClient interface {
 }
 
 type TrialService struct {
-	store TrialStore
-	rag   TrialRAGClient
+	store         TrialStore
+	rag           TrialRAGClient
+	requestBudget time.Duration
+	cleanupMargin time.Duration
 }
 
-func NewTrialService(store TrialStore, rag TrialRAGClient) (*TrialService, error) {
+type TrialServiceConfig struct {
+	RequestBudget time.Duration
+	CleanupMargin time.Duration
+}
+
+const defaultTrialRequestBudget = 10 * time.Second
+const defaultTrialCleanupMargin = time.Second
+
+func NewTrialService(store TrialStore, rag TrialRAGClient, configs ...TrialServiceConfig) (*TrialService, error) {
 	if store == nil {
 		return nil, errors.New("knowledge base trial store is required")
 	}
 	if rag == nil {
 		return nil, errors.New("knowledge base trial RAG client is required")
 	}
-	return &TrialService{store: store, rag: rag}, nil
+	requestBudget := defaultTrialRequestBudget
+	cleanupMargin := defaultTrialCleanupMargin
+	if len(configs) > 0 {
+		if configs[0].RequestBudget <= 0 {
+			return nil, errors.New("knowledge base trial request budget must be greater than zero")
+		}
+		if configs[0].CleanupMargin < 0 {
+			return nil, errors.New("knowledge base trial cleanup margin must not be negative")
+		}
+		requestBudget = configs[0].RequestBudget
+		cleanupMargin = configs[0].CleanupMargin
+	}
+	if cleanupMargin >= requestBudget {
+		return nil, errors.New("knowledge base trial cleanup margin must be less than request budget")
+	}
+	return &TrialService{
+		store:         store,
+		rag:           rag,
+		requestBudget: requestBudget,
+		cleanupMargin: cleanupMargin,
+	}, nil
 }
 
 type TrialRejectedError struct {
@@ -69,6 +102,7 @@ type TrialRejectedError struct {
 	Code       string
 	Message    string
 	Stage      string
+	Retryable  bool
 	RequestID  string
 	ProblemIDs []string
 }
@@ -88,6 +122,7 @@ type TrialDependencyError struct {
 	Code       string
 	Message    string
 	Stage      string
+	Retryable  bool
 	RequestID  string
 	ProblemIDs []string
 	Cause      error
@@ -110,6 +145,8 @@ type TrialLookupError struct {
 	Code       string
 	Message    string
 	Stage      string
+	Retryable  bool
+	RequestID  string
 	Cause      error
 }
 
@@ -133,25 +170,46 @@ func (s *TrialService) Ask(ctx context.Context, input TrialInput) (TrialResult, 
 	if err != nil {
 		return TrialResult{}, err
 	}
-	if preflightErr := s.preflight(ctx, input.KnowledgeBaseIDs); preflightErr != nil {
+	trialContext, cancel := context.WithTimeout(ctx, s.requestBudget)
+	defer cancel()
+	if timeoutErr := trialContext.Err(); timeoutErr != nil {
+		return TrialResult{}, newTrialTimeoutError(trialContext, "request")
+	}
+	if preflightErr := s.preflight(trialContext, input.KnowledgeBaseIDs); preflightErr != nil {
 		if rejected, ok := preflightErr.(*TrialRejectedError); ok {
-			rejected.RequestID = platformhttp.RequestIDFromContext(ctx)
+			rejected.RequestID = platformhttp.RequestIDFromContext(trialContext)
 		}
 		return TrialResult{}, preflightErr
 	}
-	response, err := s.rag.Chat(ctx, ragclient.ChatRequest{
+	outboundContext, outboundCancel := s.outboundContext(trialContext)
+	defer outboundCancel()
+	if timeoutErr := outboundContext.Err(); timeoutErr != nil {
+		return TrialResult{}, newTrialTimeoutError(trialContext, "cleanup")
+	}
+	response, err := s.rag.Chat(outboundContext, ragclient.ChatRequest{
 		Query:            input.Query,
 		KnowledgeBaseIDs: append([]string(nil), input.KnowledgeBaseIDs...),
 		MetadataFilter:   input.MetadataFilter,
-		Debug:            input.Debug,
+		Debug:            false,
 	})
 	if err != nil {
-		return TrialResult{}, wrapTrialDependencyError(ctx, err)
+		if errors.Is(outboundContext.Err(), context.DeadlineExceeded) {
+			return TrialResult{}, newTrialTimeoutError(trialContext, "rag")
+		}
+		return TrialResult{}, wrapTrialDependencyError(outboundContext, err)
 	}
 	if response.RequestID == "" {
-		response.RequestID = platformhttp.RequestIDFromContext(ctx)
+		response.RequestID = platformhttp.RequestIDFromContext(trialContext)
 	}
 	return trialResultFromRAG(response), nil
+}
+
+func (s *TrialService) outboundContext(parent context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := parent.Deadline()
+	if !ok || s.cleanupMargin <= 0 {
+		return parent, func() {}
+	}
+	return context.WithDeadline(parent, deadline.Add(-s.cleanupMargin))
 }
 
 func normalizeTrialInput(input TrialInput) (TrialInput, error) {
@@ -205,11 +263,16 @@ func (s *TrialService) preflight(ctx context.Context, ids []string) error {
 	for _, id := range ids {
 		value, err := s.store.Find(ctx, id)
 		if err != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return newTrialTimeoutError(ctx, "preflight")
+			}
 			return &TrialLookupError{
 				HTTPStatus: 500,
 				Code:       "KNOWLEDGE_BASE_LOOKUP_FAILED",
 				Message:    "知识库状态读取失败",
 				Stage:      "preflight",
+				Retryable:  true,
+				RequestID:  platformhttp.RequestIDFromContext(ctx),
 				Cause:      err,
 			}
 		}
@@ -243,6 +306,7 @@ func wrapTrialDependencyError(ctx context.Context, err error) error {
 			Code:       ragErr.Code,
 			Message:    ragErr.Message,
 			Stage:      ragErr.Stage,
+			Retryable:  ragErr.Retryable,
 			RequestID:  requestID,
 			ProblemIDs: stringSliceDetail(ragErr.Details, "knowledge_base_ids"),
 			Cause:      err,
@@ -253,12 +317,27 @@ func wrapTrialDependencyError(ctx context.Context, err error) error {
 		Code:       "RAG_DEPENDENCY_ERROR",
 		Message:    "RAG 服务不可用",
 		Stage:      "dependency",
+		Retryable:  true,
 		RequestID:  requestID,
 		Cause:      err,
 	}
 }
 
+func newTrialTimeoutError(ctx context.Context, stage string) error {
+	return &TrialDependencyError{
+		HTTPStatus: httpStatusGatewayTimeout,
+		Code:       "TRIAL_REQUEST_TIMEOUT",
+		Message:    "知识库试问超时",
+		Stage:      stage,
+		Retryable:  true,
+		RequestID:  platformhttp.RequestIDFromContext(ctx),
+	}
+}
+
 func stringSliceDetail(details map[string]any, key string) []string {
+	if values, ok := details[key].([]string); ok {
+		return append([]string(nil), values...)
+	}
 	values, ok := details[key].([]any)
 	if !ok {
 		return nil
@@ -274,6 +353,8 @@ func stringSliceDetail(details map[string]any, key string) []string {
 	return result
 }
 
+const httpStatusGatewayTimeout = 504
+
 func httpStatusForRAGError(err *ragclient.Error) int {
 	if err == nil {
 		return 502
@@ -281,7 +362,8 @@ func httpStatusForRAGError(err *ragclient.Error) int {
 	if err.StatusCode == 400 || err.StatusCode == 401 || err.StatusCode == 403 || err.StatusCode == 404 || err.StatusCode == 409 || err.StatusCode == 422 {
 		return err.StatusCode
 	}
-	if err.Code == "RAG_TIMEOUT" || err.Code == "RAG_DEPENDENCY_TIMEOUT" {
+	if err.Code == "RAG_TIMEOUT" || err.Code == "RAG_DEPENDENCY_TIMEOUT" ||
+		err.Code == "TRIAL_REQUEST_TIMEOUT" || err.Code == "RAG_STAGE_TIMEOUT" {
 		return 504
 	}
 	return 502

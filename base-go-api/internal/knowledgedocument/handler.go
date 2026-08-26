@@ -23,8 +23,16 @@ type HandlerService interface {
 	Refresh(context.Context, audit.Metadata, string, string) (*Document, error)
 }
 
+type IdempotentRetryHandlerService interface {
+	RetryWithKey(context.Context, audit.Metadata, string, string, string) (*Document, error)
+}
+
 type DeletionHandlerService interface {
 	Delete(context.Context, audit.Metadata, string, string) (*Document, error)
+}
+
+type IdempotentDeletionHandlerService interface {
+	DeleteWithKey(context.Context, audit.Metadata, string, string, string) (*Document, error)
 }
 
 type Handler struct{ service HandlerService }
@@ -47,6 +55,14 @@ type documentPageResponseEnvelope struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 	Data    Page   `json:"data"`
+}
+
+type documentErrorDetail struct {
+	Code      string    `json:"code"`
+	Stage     string    `json:"stage"`
+	Retryable bool      `json:"retryable"`
+	RequestID string    `json:"requestId"`
+	Document  *Document `json:"document,omitempty"`
 }
 
 func NewHandler(service HandlerService) (*Handler, error) {
@@ -143,6 +159,7 @@ func (h *Handler) upload(c *gin.Context) {
 // @Security BearerAuth
 // @Param knowledgeBaseID path string true "知识库 ID"
 // @Param documentID path string true "知识文档 ID"
+// @Param Idempotency-Key header string false "重试命令幂等键"
 // @Param X-Request-ID header string false "跨服务请求 ID"
 // @Success 200 {object} documentResponseEnvelope
 // @Failure 401 {object} apiEnvelope
@@ -159,7 +176,14 @@ func (h *Handler) retry(c *gin.Context) {
 	if !ok {
 		return
 	}
-	value, err := h.service.Retry(c.Request.Context(), auditMetadata(c), knowledgeBaseID, id)
+	metadata := auditMetadata(c)
+	var value *Document
+	var err error
+	if keyed, ok := h.service.(IdempotentRetryHandlerService); ok {
+		value, err = keyed.RetryWithKey(c.Request.Context(), metadata, knowledgeBaseID, id, c.GetHeader("Idempotency-Key"))
+	} else {
+		value, err = h.service.Retry(c.Request.Context(), metadata, knowledgeBaseID, id)
+	}
 	if err != nil {
 		writeError(c, value, err)
 		return
@@ -266,6 +290,7 @@ func (h *Handler) refresh(c *gin.Context) {
 // @Security BearerAuth
 // @Param knowledgeBaseID path string true "知识库 ID"
 // @Param documentID path string true "知识文档 ID"
+// @Param Idempotency-Key header string false "删除命令幂等键"
 // @Param X-Request-ID header string false "跨服务请求 ID"
 // @Success 204
 // @Failure 400 {object} apiEnvelope
@@ -288,7 +313,14 @@ func (h *Handler) delete(c *gin.Context) {
 		platformhttp.WriteError(c, http.StatusInternalServerError, platformhttp.CodeInternalError, "系统错误", nil)
 		return
 	}
-	value, err := service.Delete(c.Request.Context(), auditMetadata(c), knowledgeBaseID, documentID)
+	metadata := auditMetadata(c)
+	var value *Document
+	var err error
+	if keyed, ok := h.service.(IdempotentDeletionHandlerService); ok {
+		value, err = keyed.DeleteWithKey(c.Request.Context(), metadata, knowledgeBaseID, documentID, c.GetHeader("Idempotency-Key"))
+	} else {
+		value, err = service.Delete(c.Request.Context(), metadata, knowledgeBaseID, documentID)
+	}
 	if err != nil {
 		writeError(c, value, err)
 		return
@@ -347,7 +379,22 @@ func writeError(c *gin.Context, value any, err error) {
 	var syncErr *SyncOperationError
 	switch {
 	case errors.As(err, &syncErr):
-		platformhttp.WriteError(c, syncErr.HTTPStatus, syncErr.HTTPStatus, syncErr.Message, value)
+		statusCode := syncErr.HTTPStatus
+		if statusCode == 0 {
+			statusCode = http.StatusBadGateway
+		}
+		requestID := syncErr.RequestID
+		if requestID == "" {
+			requestID = platformhttp.RequestIDFromContext(c.Request.Context())
+		}
+		var document *Document
+		if typed, ok := value.(*Document); ok {
+			document = typed
+		}
+		platformhttp.WriteError(c, statusCode, statusCode, syncErr.Message, documentErrorDetail{
+			Code: syncErr.Code, Stage: syncErr.Stage, Retryable: syncErr.Retryable,
+			RequestID: requestID, Document: document,
+		})
 	case errors.Is(err, ErrKnowledgeBaseNotFound), errors.Is(err, ErrNotFound):
 		platformhttp.WriteError(c, http.StatusNotFound, platformhttp.CodeNotFound, err.Error(), value)
 	case errors.Is(err, ErrConflict):

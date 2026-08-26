@@ -112,6 +112,10 @@ func main() {
 	}
 	knowledgeBaseTrialService, err := knowledgebase.NewTrialService(
 		knowledgebase.NewRepository(database.GORM), ragClient,
+		knowledgebase.TrialServiceConfig{
+			RequestBudget: cfg.RAG.RequestBudget,
+			CleanupMargin: cfg.RAG.CleanupMargin,
+		},
 	)
 	if err != nil {
 		slog.Error("build knowledge base trial service", "error", err)

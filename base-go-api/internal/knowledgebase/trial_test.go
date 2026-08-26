@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	platformhttp "github.com/EziosWJ/base-project-golang/base-go-api/internal/platform/http"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/ragclient"
@@ -74,6 +75,49 @@ func TestTrialServiceReturnsRAGResultAfterSuccessfulAllKnowledgeBasePreflight(t 
 	}
 }
 
+func TestTrialServiceUsesConfiguredBudgetAndForcesNonDebugRequest(t *testing.T) {
+	store := &trialStore{items: map[string]*KnowledgeBase{
+		"kb_a": {KnowledgeBaseID: "kb_a", Status: ProductStatusActive, SyncStatus: SyncStatusSucceeded, RAGActiveIndexVersion: 1},
+	}}
+	rag := &trialRAG{result: ragclient.ChatResponse{RequestID: "req_budget", Status: "answered", Answer: "答案"}}
+	service, err := NewTrialService(store, rag, TrialServiceConfig{RequestBudget: time.Second, CleanupMargin: 100 * time.Millisecond})
+	if err != nil {
+		t.Fatalf("NewTrialService() error = %v", err)
+	}
+	ctx := platformhttp.ContextWithRequestID(context.Background(), "req_budget")
+	if _, err := service.Ask(ctx, TrialInput{Query: "问题", KnowledgeBaseIDs: []string{"kb_a"}, Debug: true}); err != nil {
+		t.Fatalf("Ask() error = %v", err)
+	}
+	if rag.lastRequest.Debug {
+		t.Fatal("trial request debug = true, want product trial to force debug=false")
+	}
+	deadline, ok := rag.lastContextDeadline()
+	if !ok {
+		t.Fatal("trial RAG context has no configured deadline")
+	}
+	if remaining := time.Until(deadline); remaining < 0 || remaining > 950*time.Millisecond {
+		t.Fatalf("trial RAG deadline has no cleanup margin: remaining=%s", remaining)
+	}
+}
+
+func TestTrialServiceAcceptsExplicitZeroCleanupMargin(t *testing.T) {
+	store := &trialStore{items: map[string]*KnowledgeBase{
+		"kb_a": {KnowledgeBaseID: "kb_a", Status: ProductStatusActive, SyncStatus: SyncStatusSucceeded, RAGActiveIndexVersion: 1},
+	}}
+	rag := &trialRAG{result: ragclient.ChatResponse{RequestID: "req_no_cleanup", Status: "answered", Answer: "答案"}}
+	service, err := NewTrialService(store, rag, TrialServiceConfig{RequestBudget: time.Second, CleanupMargin: 0})
+	if err != nil {
+		t.Fatalf("NewTrialService() error = %v", err)
+	}
+	if _, err := service.Ask(context.Background(), TrialInput{Query: "问题", KnowledgeBaseIDs: []string{"kb_a"}}); err != nil {
+		t.Fatalf("Ask() error = %v", err)
+	}
+	deadline, ok := rag.lastContextDeadline()
+	if !ok || time.Until(deadline) <= 0 {
+		t.Fatalf("trial RAG deadline = %v, ok=%v; want configured request budget without implicit cleanup margin", deadline, ok)
+	}
+}
+
 func TestTrialServiceDoesNotTurnKnowledgeBaseLookupFailureIntoProblemIDs(t *testing.T) {
 	store := &trialStore{err: errors.New("database unavailable")}
 	rag := &trialRAG{}
@@ -140,14 +184,23 @@ func (s *trialStore) Find(_ context.Context, id string) (*KnowledgeBase, error) 
 type trialRAG struct {
 	calls       int
 	lastRequest ragclient.ChatRequest
+	lastContext context.Context
 	result      ragclient.ChatResponse
 	err         error
 }
 
-func (r *trialRAG) Chat(_ context.Context, request ragclient.ChatRequest) (ragclient.ChatResponse, error) {
+func (r *trialRAG) Chat(ctx context.Context, request ragclient.ChatRequest) (ragclient.ChatResponse, error) {
 	r.calls++
+	r.lastContext = ctx
 	r.lastRequest = request
 	return r.result, r.err
+}
+
+func (r *trialRAG) lastContextDeadline() (time.Time, bool) {
+	if r.lastContext == nil {
+		return time.Time{}, false
+	}
+	return r.lastContext.Deadline()
 }
 
 func sameStrings(left, right []string) bool {

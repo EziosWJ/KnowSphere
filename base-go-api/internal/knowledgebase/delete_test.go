@@ -91,7 +91,7 @@ type deleteKnowledgeBaseRAG struct{ deleteCalls int }
 func (r *deleteKnowledgeBaseRAG) Register(context.Context, ragclient.Registration) (ragclient.Projection, bool, error) {
 	return ragclient.Projection{}, false, nil
 }
-func (r *deleteKnowledgeBaseRAG) Update(context.Context, ragclient.Registration) (ragclient.Projection, bool, error) {
+func (r *deleteKnowledgeBaseRAG) Update(context.Context, ragclient.UpdateRequest) (ragclient.Projection, bool, error) {
 	return ragclient.Projection{}, false, nil
 }
 func (r *deleteKnowledgeBaseRAG) DeleteKnowledgeBase(context.Context, string) error {

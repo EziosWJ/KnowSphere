@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/audit"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/filemgmt"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/knowledgebase"
+	platformhttp "github.com/EziosWJ/base-project-golang/base-go-api/internal/platform/http"
 	"github.com/EziosWJ/base-project-golang/base-go-api/internal/ragclient"
 )
 
@@ -135,6 +137,24 @@ func (s *Service) discardAsset(ctx context.Context, metadata audit.Metadata, fil
 func (s *Service) Retry(
 	ctx context.Context, metadata audit.Metadata, knowledgeBaseID, documentID string,
 ) (*Document, error) {
+	return s.retry(ctx, metadata, knowledgeBaseID, documentID, "")
+}
+
+// RetryWithKey keeps the pending upload key or an explicit failed-reindex key
+// stable when a browser command is repeated after a lost response.
+func (s *Service) RetryWithKey(
+	ctx context.Context, metadata audit.Metadata, knowledgeBaseID, documentID, idempotencyKey string,
+) (*Document, error) {
+	key := strings.TrimSpace(idempotencyKey)
+	if len(key) > maxIdempotencyKeyLength {
+		return nil, ErrInvalid
+	}
+	return s.retry(ctx, metadata, knowledgeBaseID, documentID, key)
+}
+
+func (s *Service) retry(
+	ctx context.Context, metadata audit.Metadata, knowledgeBaseID, documentID, idempotencyKey string,
+) (*Document, error) {
 	document, err := s.store.FindInKnowledgeBase(
 		ctx, strings.TrimSpace(knowledgeBaseID), strings.TrimSpace(documentID),
 	)
@@ -144,13 +164,22 @@ func (s *Service) Retry(
 	if document == nil {
 		return nil, ErrNotFound
 	}
+	if !isProductStatus(document.Status) {
+		return document, documentStateError(ctx, "KNOWLEDGE_DOCUMENT_STATE_UNKNOWN", "product_lifecycle", "知识文档产品状态未知", false, http.StatusInternalServerError)
+	}
+	if document.Status != ProductStatusActive {
+		return document, documentCommandError(ctx, "retry", "知识文档当前不允许重试")
+	}
+	if !isIndexStatus(document.IndexStatus) {
+		return document, documentStateError(ctx, "KNOWLEDGE_DOCUMENT_INDEX_STATE_UNKNOWN", "execution_state", "知识文档索引状态未知", false, http.StatusInternalServerError)
+	}
 	switch document.IndexStatus {
 	case IndexStatusPending:
 		return s.submit(ctx, metadata, *document)
 	case IndexStatusFailed:
-		return s.reindex(ctx, metadata, *document)
+		return s.reindex(ctx, metadata, *document, idempotencyKey)
 	default:
-		return document, nil
+		return document, documentCommandError(ctx, "retry", "当前索引状态不允许重试")
 	}
 }
 
@@ -167,14 +196,30 @@ func (s *Service) List(ctx context.Context, knowledgeBaseID string, query PageQu
 	if query.PageSize > 100 {
 		query.PageSize = 100
 	}
-	return s.store.Page(ctx, knowledgeBaseID, query)
+	page, err := s.store.Page(ctx, knowledgeBaseID, query)
+	if err != nil {
+		return Page{}, err
+	}
+	for _, document := range page.Records {
+		if stateErr := validateDocumentState(ctx, document); stateErr != nil {
+			return Page{}, stateErr
+		}
+	}
+	return page, nil
 }
 
 func (s *Service) Get(ctx context.Context, knowledgeBaseID, documentID string) (*Document, error) {
 	if strings.TrimSpace(knowledgeBaseID) == "" || strings.TrimSpace(documentID) == "" {
 		return nil, ErrInvalid
 	}
-	return s.store.FindInKnowledgeBase(ctx, knowledgeBaseID, documentID)
+	document, err := s.store.FindInKnowledgeBase(ctx, knowledgeBaseID, documentID)
+	if err != nil || document == nil {
+		return document, err
+	}
+	if stateErr := validateDocumentState(ctx, *document); stateErr != nil {
+		return document, stateErr
+	}
+	return document, nil
 }
 
 // Delete drives the recoverable product lifecycle. The deleting marker is
@@ -184,6 +229,25 @@ func (s *Service) Get(ctx context.Context, knowledgeBaseID, documentID string) (
 // persisted and audited.
 func (s *Service) Delete(
 	ctx context.Context, metadata audit.Metadata, knowledgeBaseID, documentID string,
+) (*Document, error) {
+	return s.delete(ctx, metadata, knowledgeBaseID, documentID, "")
+}
+
+// DeleteWithKey keeps the delete command idempotency key across the Go/RAG
+// boundary. The lifecycle transition itself is already retry-safe; the key
+// also makes the dependency command identity explicit.
+func (s *Service) DeleteWithKey(
+	ctx context.Context, metadata audit.Metadata, knowledgeBaseID, documentID, idempotencyKey string,
+) (*Document, error) {
+	key := strings.TrimSpace(idempotencyKey)
+	if len(key) > maxIdempotencyKeyLength {
+		return nil, ErrInvalid
+	}
+	return s.delete(ctx, metadata, knowledgeBaseID, documentID, key)
+}
+
+func (s *Service) delete(
+	ctx context.Context, metadata audit.Metadata, knowledgeBaseID, documentID, idempotencyKey string,
 ) (*Document, error) {
 	knowledgeBaseID = strings.TrimSpace(knowledgeBaseID)
 	documentID = strings.TrimSpace(documentID)
@@ -201,8 +265,14 @@ func (s *Service) Delete(
 	if document == nil {
 		return nil, ErrNotFound
 	}
+	if !isProductStatus(document.Status) {
+		return document, documentStateError(ctx, "KNOWLEDGE_DOCUMENT_STATE_UNKNOWN", "product_lifecycle", "知识文档产品状态未知", false, http.StatusInternalServerError)
+	}
 	if document.Status == ProductStatusDeleted {
 		return document, nil
+	}
+	if document.Status != ProductStatusActive && document.Status != ProductStatusDeleting {
+		return document, documentCommandError(ctx, "delete", "知识文档当前不允许删除")
 	}
 	marked, err := deletionStore.MarkDeleting(ctx, knowledgeBaseID, documentID)
 	if err != nil {
@@ -211,6 +281,9 @@ func (s *Service) Delete(
 	if marked == nil {
 		return nil, ErrNotFound
 	}
+	if stateErr := validateProductState(ctx, *marked); stateErr != nil {
+		return marked, stateErr
+	}
 	if marked.Status == ProductStatusDeleted {
 		return marked, nil
 	}
@@ -218,19 +291,35 @@ func (s *Service) Delete(
 	if !ok {
 		return marked, errors.New("knowledge document deletion RAG client is unavailable")
 	}
-	if err := deletionRAG.DeleteDocument(ctx, knowledgeBaseID, documentID); err != nil {
-		failure := syncFailure(err)
+	var deleteErr error
+	if keyed, ok := s.rag.(IdempotentDeletionRAGClient); ok {
+		deleteErr = keyed.DeleteDocumentWithKey(ctx, knowledgeBaseID, documentID, idempotencyKey)
+	} else {
+		deleteErr = deletionRAG.DeleteDocument(ctx, knowledgeBaseID, documentID)
+	}
+	if deleteErr != nil {
+		failure := syncFailure(deleteErr)
 		failure.Stage = "delete"
 		return marked, &SyncOperationError{
 			HTTPStatus: syncHTTPStatus(failure.Code),
 			Code:       failure.Code,
 			Message:    failure.Message,
 			Stage:      failure.Stage,
-			Cause:      err,
+			Retryable:  failure.Retryable,
+			RequestID:  requestIDForError(ctx, deleteErr),
+			Cause:      deleteErr,
 		}
 	}
-	if err := s.files.Delete(ctx, metadata, marked.FileID); err != nil && !errors.Is(err, filemgmt.ErrNotFound) {
-		return marked, err
+	if fileErr := s.files.Delete(ctx, metadata, marked.FileID); fileErr != nil && !errors.Is(fileErr, filemgmt.ErrNotFound) {
+		return marked, &SyncOperationError{
+			HTTPStatus: http.StatusBadGateway,
+			Code:       "KNOWLEDGE_DOCUMENT_FILE_CLEANUP_FAILED",
+			Message:    "知识文档文件清理失败",
+			Stage:      "delete",
+			Retryable:  true,
+			RequestID:  requestIDForError(ctx, fileErr),
+			Cause:      fileErr,
+		}
 	}
 	event := audit.Event{
 		Action: "knowledge_document.delete", Resource: "knowledge_document", ResourceID: 0,
@@ -251,6 +340,15 @@ func (s *Service) Refresh(
 	if document == nil {
 		return nil, ErrNotFound
 	}
+	if !isProductStatus(document.Status) {
+		return document, documentStateError(ctx, "KNOWLEDGE_DOCUMENT_STATE_UNKNOWN", "product_lifecycle", "知识文档产品状态未知", false, http.StatusInternalServerError)
+	}
+	if document.Status != ProductStatusActive {
+		return document, documentCommandError(ctx, "refresh", "知识文档当前不允许刷新")
+	}
+	if !isIndexStatus(document.IndexStatus) {
+		return document, documentStateError(ctx, "KNOWLEDGE_DOCUMENT_INDEX_STATE_UNKNOWN", "execution_state", "知识文档索引状态未知", false, http.StatusInternalServerError)
+	}
 	projection, err := s.rag.GetDocumentStatus(ctx, knowledgeBaseID, documentID)
 	refreshedAt := s.now().UTC()
 	if err != nil {
@@ -264,8 +362,13 @@ func (s *Service) Refresh(
 			Code:       failure.Code,
 			Message:    failure.Message,
 			Stage:      failure.Stage,
+			Retryable:  failure.Retryable,
+			RequestID:  requestIDForError(ctx, err),
 			Cause:      err,
 		}
+	}
+	if stateErr := validateRAGStatus(ctx, projection); stateErr != nil {
+		return document, stateErr
 	}
 	return s.store.MarkRefreshed(ctx, documentID, projection, refreshedAt)
 }
@@ -290,6 +393,9 @@ func (s *Service) submit(ctx context.Context, metadata audit.Metadata, document 
 	if err != nil {
 		return s.markPending(ctx, document.DocumentID, err)
 	}
+	if stateErr := validateRAGProjection(ctx, projection); stateErr != nil {
+		return &document, stateErr
+	}
 	event := audit.Event{
 		Action: "knowledge_document.upload", Resource: "knowledge_document", Summary: "上传知识文档",
 		Metadata: metadata,
@@ -301,12 +407,18 @@ func (s *Service) submit(ctx context.Context, metadata audit.Metadata, document 
 	return accepted, nil
 }
 
-func (s *Service) reindex(ctx context.Context, metadata audit.Metadata, document Document) (*Document, error) {
+func (s *Service) reindex(ctx context.Context, metadata audit.Metadata, document Document, idempotencyKey string) (*Document, error) {
 	reindexer, ok := s.rag.(ReindexRAGClient)
 	if !ok {
 		return &document, errors.New("knowledge document reindex RAG client is unavailable")
 	}
-	projection, err := reindexer.ReindexDocument(ctx, document.KnowledgeBaseID, document.DocumentID)
+	var projection ragclient.DocumentProjection
+	var err error
+	if keyed, ok := s.rag.(IdempotentReindexRAGClient); ok {
+		projection, err = keyed.ReindexDocumentWithKey(ctx, document.KnowledgeBaseID, document.DocumentID, idempotencyKey)
+	} else {
+		projection, err = reindexer.ReindexDocument(ctx, document.KnowledgeBaseID, document.DocumentID)
+	}
 	if err != nil {
 		failure := syncFailure(err)
 		return &document, &SyncOperationError{
@@ -314,8 +426,13 @@ func (s *Service) reindex(ctx context.Context, metadata audit.Metadata, document
 			Code:       failure.Code,
 			Message:    failure.Message,
 			Stage:      failure.Stage,
+			Retryable:  failure.Retryable,
+			RequestID:  requestIDForError(ctx, err),
 			Cause:      err,
 		}
+	}
+	if stateErr := validateRAGProjection(ctx, projection); stateErr != nil {
+		return &document, stateErr
 	}
 	event := audit.Event{
 		Action: "knowledge_document.upload", Resource: "knowledge_document", Summary: "上传知识文档",
@@ -335,8 +452,111 @@ func (s *Service) markPending(ctx context.Context, documentID string, cause erro
 		Code:       failure.Code,
 		Message:    failure.Message,
 		Stage:      failure.Stage,
+		Retryable:  failure.Retryable,
+		RequestID:  requestIDForError(ctx, cause),
 		Cause:      cause,
 	}
+}
+
+func requestID(ctx context.Context) string {
+	return platformhttp.RequestIDFromContext(ctx)
+}
+
+func requestIDForError(ctx context.Context, err error) string {
+	var ragErr *ragclient.Error
+	if errors.As(err, &ragErr) && ragErr.RequestID != "" {
+		return ragErr.RequestID
+	}
+	return requestID(ctx)
+}
+
+func documentCommandError(ctx context.Context, command, message string) *SyncOperationError {
+	return &SyncOperationError{
+		HTTPStatus: http.StatusConflict,
+		Code:       "KNOWLEDGE_DOCUMENT_COMMAND_NOT_ALLOWED",
+		Message:    message,
+		Stage:      "command:" + command,
+		RequestID:  requestID(ctx),
+	}
+}
+
+func documentStateError(
+	ctx context.Context,
+	code, stage, message string,
+	retryable bool,
+	status int,
+) *SyncOperationError {
+	return &SyncOperationError{
+		HTTPStatus: status,
+		Code:       code,
+		Message:    message,
+		Stage:      stage,
+		Retryable:  retryable,
+		RequestID:  requestID(ctx),
+	}
+}
+
+func validateDocumentState(ctx context.Context, document Document) *SyncOperationError {
+	if stateErr := validateProductState(ctx, document); stateErr != nil {
+		return stateErr
+	}
+	if !isIndexStatus(document.IndexStatus) {
+		return documentStateError(
+			ctx,
+			"KNOWLEDGE_DOCUMENT_INDEX_STATE_UNKNOWN",
+			"execution_state",
+			"知识文档索引状态未知",
+			false,
+			http.StatusInternalServerError,
+		)
+	}
+	return nil
+}
+
+func validateProductState(ctx context.Context, document Document) *SyncOperationError {
+	if !isProductStatus(document.Status) {
+		return documentStateError(
+			ctx,
+			"KNOWLEDGE_DOCUMENT_STATE_UNKNOWN",
+			"product_lifecycle",
+			"知识文档产品状态未知",
+			false,
+			http.StatusInternalServerError,
+		)
+	}
+	return nil
+}
+
+func validateRAGProjection(ctx context.Context, projection ragclient.DocumentProjection) *SyncOperationError {
+	for _, status := range []string{projection.Status, projection.IndexVersion.Status, projection.IndexJob.Status} {
+		if status != "" && !isIndexStatus(status) {
+			return documentStateError(
+				ctx,
+				"KNOWLEDGE_DOCUMENT_INDEX_STATE_UNKNOWN",
+				"execution_state",
+				"RAG 返回的知识文档索引状态未知",
+				false,
+				http.StatusBadGateway,
+			)
+		}
+	}
+	return nil
+}
+
+func validateRAGStatus(ctx context.Context, projection ragclient.DocumentStatus) *SyncOperationError {
+	for _, status := range []string{projection.Status, projection.IndexVersion.Status, projection.IndexJob.Status} {
+		if status != "" && !isIndexStatus(status) {
+			return documentStateError(
+				ctx,
+				"KNOWLEDGE_DOCUMENT_INDEX_STATE_UNKNOWN",
+				"execution_state",
+				"RAG 返回的知识文档索引状态未知",
+				false,
+				http.StatusBadGateway,
+			)
+		}
+	}
+	return nil
 }
 
 func normalizeUpload(input UploadInput) (UploadInput, error) {
@@ -391,7 +611,7 @@ func syncFailure(err error) SyncFailure {
 		if stage == "" {
 			stage = "dependency"
 		}
-		return SyncFailure{Stage: stage, Code: code, Message: message}
+		return SyncFailure{Stage: stage, Code: code, Message: message, Retryable: ragErr.Retryable}
 	}
 	return SyncFailure{Stage: "dependency", Code: "RAG_DEPENDENCY_ERROR", Message: "RAG 请求失败"}
 }

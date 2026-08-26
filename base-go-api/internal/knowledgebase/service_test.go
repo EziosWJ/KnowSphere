@@ -62,7 +62,8 @@ func TestRetryAfterUpdateFailureUsesUpsertInsteadOfConflictingRegistration(t *te
 		t.Fatalf("Create() error = %v", err)
 	}
 	rag.errors = []error{&ragclient.Error{Code: "RAG_DEPENDENCY_UNAVAILABLE", Message: "RAG 服务不可用"}}
-	updated, err := service.Update(context.Background(), AuditMetadata{}, created.KnowledgeBaseID, CreateInput{Name: "更新后的名称"})
+	updatedName := "更新后的名称"
+	updated, err := service.Update(context.Background(), AuditMetadata{}, created.KnowledgeBaseID, UpdateInput{Name: &updatedName})
 	if err == nil || updated == nil || updated.SyncStatus != SyncStatusFailed {
 		t.Fatalf("Update() = %#v, %v, want retained failed projection", updated, err)
 	}
@@ -76,6 +77,82 @@ func TestRetryAfterUpdateFailureUsesUpsertInsteadOfConflictingRegistration(t *te
 	}
 	if len(rag.registrations) != 1 || len(rag.updates) != 2 {
 		t.Fatalf("registrations = %d, updates = %d, retry must not re-register existing projection", len(rag.registrations), len(rag.updates))
+	}
+}
+
+func TestOrdinaryUpdatePreservesProfileAndOmittedMetadata(t *testing.T) {
+	store := newMemoryStore()
+	rag := &memoryRAGClient{}
+	service, err := NewService(store, rag)
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+
+	description := "保留说明"
+	created, err := service.Create(context.Background(), AuditMetadata{}, CreateInput{
+		Name:        "保留 Profile 的知识库",
+		Description: &description,
+	})
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	profileID, profileVersion := created.RAGProfileID, created.RAGProfileVersion
+
+	name := "仅更新名称"
+	updated, err := service.Update(context.Background(), AuditMetadata{}, created.KnowledgeBaseID, UpdateInput{Name: &name})
+	if err != nil {
+		t.Fatalf("Update() error = %v", err)
+	}
+	if updated.Name != name || updated.Description == nil || *updated.Description != description {
+		t.Fatalf("updated metadata = %#v, want name and omitted description preserved", updated)
+	}
+	if updated.RAGProfileID != profileID || updated.RAGProfileVersion != profileVersion {
+		t.Fatalf("updated profile = %s/%d, want %s/%d", updated.RAGProfileID, updated.RAGProfileVersion, profileID, profileVersion)
+	}
+	if len(rag.updates) != 1 || rag.updates[0].DefaultRAGProfile.ProfileID != "" || rag.updates[0].DefaultRAGProfile.Version != 0 {
+		t.Fatalf("RAG ordinary update = %#v, must not carry profile switch fields", rag.updates)
+	}
+}
+
+func TestOrdinaryUpdateCanExplicitlyClearDescription(t *testing.T) {
+	store := newMemoryStore()
+	service, err := NewService(store, &memoryRAGClient{})
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+	description := "待清除"
+	created, err := service.Create(context.Background(), AuditMetadata{}, CreateInput{Name: "清除说明的库", Description: &description})
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	empty := ""
+	updated, err := service.Update(context.Background(), AuditMetadata{}, created.KnowledgeBaseID, UpdateInput{Description: &empty})
+	if err != nil {
+		t.Fatalf("Update() error = %v", err)
+	}
+	if updated.Description != nil {
+		t.Fatalf("updated description = %q, want explicit clear", *updated.Description)
+	}
+}
+
+func TestOrdinaryUpdateRejectsEmptyInput(t *testing.T) {
+	store := newMemoryStore()
+	rag := &memoryRAGClient{}
+	service, err := NewService(store, rag)
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+	created, err := service.Create(context.Background(), AuditMetadata{}, CreateInput{Name: "不应空更新的库"})
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	updated, err := service.Update(context.Background(), AuditMetadata{}, created.KnowledgeBaseID, UpdateInput{})
+	if !errors.Is(err, ErrInvalid) || updated != nil {
+		t.Fatalf("Update() = %#v, %v, want ErrInvalid with no value", updated, err)
+	}
+	if len(rag.updates) != 0 {
+		t.Fatalf("RAG updates = %d, want no upstream call", len(rag.updates))
 	}
 }
 
@@ -145,12 +222,16 @@ func (c *memoryRAGClient) Register(_ context.Context, registration ragclient.Reg
 	}
 	return ragclient.Projection{KnowledgeBaseID: registration.KnowledgeBaseID, Name: registration.Name, ActiveIndexVersion: 1}, true, nil
 }
-func (c *memoryRAGClient) Update(_ context.Context, registration ragclient.Registration) (ragclient.Projection, bool, error) {
-	c.updates = append(c.updates, registration)
+func (c *memoryRAGClient) Update(_ context.Context, request ragclient.UpdateRequest) (ragclient.Projection, bool, error) {
+	c.updates = append(c.updates, ragclient.Registration{
+		KnowledgeBaseID: request.KnowledgeBaseID,
+		Name:            request.Name,
+		Description:     request.Description,
+	})
 	if len(c.errors) > 0 {
 		err := c.errors[0]
 		c.errors = c.errors[1:]
 		return ragclient.Projection{}, false, err
 	}
-	return ragclient.Projection{KnowledgeBaseID: registration.KnowledgeBaseID, Name: registration.Name, ActiveIndexVersion: 1}, false, nil
+	return ragclient.Projection{KnowledgeBaseID: request.KnowledgeBaseID, Name: request.Name, ActiveIndexVersion: 1}, false, nil
 }

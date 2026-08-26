@@ -70,6 +70,50 @@ func TestDeleteRAGFailureRetainsDeletingProductAndFile(t *testing.T) {
 	}
 }
 
+func TestDeleteWithKeyPropagatesStableCommandKey(t *testing.T) {
+	store := &deleteStore{document: Document{
+		DocumentID: "doc_delete_key", KnowledgeBaseID: "kb_delete", FileID: 42,
+		Status: ProductStatusActive, IndexStatus: IndexStatusSucceeded,
+	}, order: &[]string{}}
+	files := &deleteFiles{order: store.order}
+	rag := &deleteRAG{order: store.order}
+	service, err := NewService(store, files, rag)
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+
+	if _, err := service.DeleteWithKey(context.Background(), audit.Metadata{}, "kb_delete", "doc_delete_key", "delete-command-1"); err != nil {
+		t.Fatalf("DeleteWithKey() error = %v", err)
+	}
+	if len(rag.deleteKeys) != 1 || rag.deleteKeys[0] != "delete-command-1" {
+		t.Fatalf("RAG delete keys = %#v, want stable command key", rag.deleteKeys)
+	}
+}
+
+func TestDeleteFileCleanupFailureIsStableAndRetryable(t *testing.T) {
+	store := &deleteStore{document: Document{
+		DocumentID: "doc_file_failure", KnowledgeBaseID: "kb_delete", FileID: 42,
+		Status: ProductStatusActive, IndexStatus: IndexStatusSucceeded,
+	}, order: &[]string{}}
+	files := &deleteFiles{order: store.order, err: errors.New("file service unavailable")}
+	service, err := NewService(store, files, &deleteRAG{order: store.order})
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+
+	value, err := service.Delete(context.Background(), audit.Metadata{}, "kb_delete", "doc_file_failure")
+	var operationErr *SyncOperationError
+	if value == nil || !errors.As(err, &operationErr) {
+		t.Fatalf("Delete() = %#v, %v, want structured cleanup error", value, err)
+	}
+	if operationErr.Code != "KNOWLEDGE_DOCUMENT_FILE_CLEANUP_FAILED" || operationErr.Stage != "delete" || !operationErr.Retryable {
+		t.Fatalf("cleanup error = %#v, want stable retryable delete error", operationErr)
+	}
+	if store.document.Status != ProductStatusDeleting || store.markDeletedCalls != 0 {
+		t.Fatalf("state = %q markDeleted=%d, want recoverable deleting state", store.document.Status, store.markDeletedCalls)
+	}
+}
+
 func TestDeleteCanRetryDeletingRecordAndMissingRAGIsIdempotent(t *testing.T) {
 	store := &deleteStore{document: Document{
 		DocumentID: "doc_retry", KnowledgeBaseID: "kb_delete", FileID: 42, Status: ProductStatusDeleting,
@@ -159,6 +203,7 @@ func (s *deleteStore) MarkDeleted(_ context.Context, _ string, event audit.Event
 
 type deleteFiles struct {
 	deleteCalls int
+	err         error
 	order       *[]string
 }
 
@@ -171,11 +216,12 @@ func (f *deleteFiles) Open(context.Context, int64, bool) (filemgmt.FileResource,
 func (f *deleteFiles) Delete(_ context.Context, _ filemgmt.AuditMetadata, _ int64) error {
 	f.deleteCalls++
 	*f.order = append(*f.order, "file")
-	return nil
+	return f.err
 }
 
 type deleteRAG struct {
 	deleteCalls int
+	deleteKeys  []string
 	err         error
 	order       *[]string
 }
@@ -190,6 +236,11 @@ func (r *deleteRAG) DeleteDocument(context.Context, string, string) error {
 	r.deleteCalls++
 	*r.order = append(*r.order, "rag")
 	return r.err
+}
+
+func (r *deleteRAG) DeleteDocumentWithKey(ctx context.Context, knowledgeBaseID, documentID, idempotencyKey string) error {
+	r.deleteKeys = append(r.deleteKeys, idempotencyKey)
+	return r.DeleteDocument(ctx, knowledgeBaseID, documentID)
 }
 
 type deleteReadCloser struct{ *strings.Reader }

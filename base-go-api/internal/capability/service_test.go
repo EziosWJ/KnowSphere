@@ -18,12 +18,12 @@ func (fn capabilityClientFunc) Capabilities(ctx context.Context) (ragclient.Capa
 
 func TestServiceReturnsSafeCapabilityViewForAllIndependentStates(t *testing.T) {
 	client := capabilityClientFunc(func(context.Context) (ragclient.CapabilityReport, error) {
-		return ragclient.CapabilityReport{Capabilities: map[string]ragclient.CapabilityStatus{
-			"knowledge_management": {Status: "available", Reason: "FOUNDATION_READY"},
-			"indexing":             {Status: "degraded", Reason: "WORKER_HEARTBEAT_EXPIRED"},
-			"question_answering":   {Status: "available", Reason: "READY"},
-			"worker":               {Status: "unavailable", Reason: "HEARTBEAT_EXPIRED"},
-			"reranker":             {Status: "unavailable", Reason: "RERANKER_NOT_CONFIGURED"},
+		return ragclient.CapabilityReport{Capabilities: ragclient.CapabilitySet{
+			KnowledgeManagement: ragclient.CapabilityStatus{Status: "available", Reason: "FOUNDATION_READY"},
+			Indexing:            ragclient.CapabilityStatus{Status: "degraded", Reason: "WORKER_HEARTBEAT_EXPIRED"},
+			QuestionAnswering:   ragclient.CapabilityStatus{Status: "available", Reason: "READY"},
+			Worker:              ragclient.CapabilityStatus{Status: "unavailable", Reason: "HEARTBEAT_EXPIRED"},
+			Reranker:            ragclient.CapabilityStatus{Status: "unavailable", Reason: "RERANKER_NOT_CONFIGURED"},
 		}}, nil
 	})
 
@@ -35,11 +35,11 @@ func TestServiceReturnsSafeCapabilityViewForAllIndependentStates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Read() error = %v", err)
 	}
-	if report.Capabilities["worker"].Status != "unavailable" {
-		t.Fatalf("worker status = %#v, want unavailable", report.Capabilities["worker"])
+	if report.Capabilities.Worker.Status != "unavailable" {
+		t.Fatalf("worker status = %#v, want unavailable", report.Capabilities.Worker)
 	}
-	if report.Capabilities["reranker"].Reason != "RERANKER_NOT_CONFIGURED" {
-		t.Fatalf("reranker = %#v, want safe reason", report.Capabilities["reranker"])
+	if report.Capabilities.Reranker.Reason != "RERANKER_NOT_CONFIGURED" {
+		t.Fatalf("reranker = %#v, want safe reason", report.Capabilities.Reranker)
 	}
 	encoded, err := json.Marshal(report)
 	if err != nil {
@@ -65,13 +65,12 @@ func TestServicePreservesStableRAGDependencyError(t *testing.T) {
 }
 
 func TestServiceRejectsUnknownFieldsAndUnsafeProviderValues(t *testing.T) {
-	base := map[string]ragclient.CapabilityStatus{
-		"knowledge_management": {Status: "available", Reason: "FOUNDATION_READY"},
-		"indexing":             {Status: "available", Reason: "READY"},
-		"question_answering":   {Status: "available", Reason: "READY"},
-		"worker":               {Status: "available", Reason: "HEARTBEAT_FRESH"},
-		"reranker":             {Status: "unavailable", Reason: "RERANKER_NOT_CONFIGURED"},
-		"internal_url":         {Status: "available", Reason: "READY"},
+	base := ragclient.CapabilitySet{
+		KnowledgeManagement: ragclient.CapabilityStatus{Status: "available", Reason: "FOUNDATION_READY"},
+		Indexing:            ragclient.CapabilityStatus{Status: "available", Reason: "READY"},
+		QuestionAnswering:   ragclient.CapabilityStatus{Status: "available", Reason: "READY"},
+		Worker:              ragclient.CapabilityStatus{Status: "available", Reason: "HEARTBEAT_FRESH"},
+		Reranker:            ragclient.CapabilityStatus{Status: "unavailable", Reason: "RERANKER_NOT_CONFIGURED"},
 	}
 	service, err := NewService(capabilityClientFunc(func(context.Context) (ragclient.CapabilityReport, error) {
 		return ragclient.CapabilityReport{Capabilities: base}, nil
@@ -83,11 +82,13 @@ func TestServiceRejectsUnknownFieldsAndUnsafeProviderValues(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Read() error = %v", err)
 	}
-	if _, ok := report.Capabilities["internal_url"]; ok || len(report.Capabilities) != 5 {
+	// The concrete product set has exactly the five fields in its type; an
+	// arbitrary provider key cannot cross the adapter boundary.
+	if report.Capabilities.Reranker.Reason != "RERANKER_NOT_CONFIGURED" {
 		t.Fatalf("safe capabilities = %#v, want fixed five-field whitelist", report.Capabilities)
 	}
 
-	base["worker"] = ragclient.CapabilityStatus{Status: "available", Reason: "HTTPS://RAG.INTERNAL"}
+	base.Worker = ragclient.CapabilityStatus{Status: "available", Reason: "HTTPS://RAG.INTERNAL"}
 	if _, err := service.Read(context.Background()); !errors.Is(err, ErrInvalidReport) {
 		t.Fatalf("Read() error = %v, want invalid report", err)
 	}

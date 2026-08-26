@@ -72,6 +72,95 @@ func TestClientRegisterPropagatesRequestIDAndKeepsInternalKeyOutOfErrors(t *test
 	}
 }
 
+func TestClientUpdateUsesMetadataOnlyContractAndPropagatesRequestID(t *testing.T) {
+	client, err := NewClient("https://rag.test", "rag-update-secret")
+	if err != nil {
+		t.Fatalf("NewClient() error = %v", err)
+	}
+	client.httpClient = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Method != http.MethodPut || request.URL.Path != "/v1/knowledge-bases/kb_update" {
+			t.Fatalf("request = %s %s, want PUT knowledge-base update", request.Method, request.URL.Path)
+		}
+		if got := request.Header.Get("X-Request-ID"); got != "req_update" {
+			t.Fatalf("X-Request-ID = %q, want propagated request id", got)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Fatalf("decode request: %v", err)
+		}
+		if body["name"] != "更新后的库" || body["description"] != "保留说明" {
+			t.Fatalf("update body = %#v, want metadata fields", body)
+		}
+		if _, ok := body["knowledge_base_id"]; ok {
+			t.Fatalf("update body leaked path identity: %#v", body)
+		}
+		if _, ok := body["default_rag_profile"]; ok {
+			t.Fatalf("update body carried a profile switch: %#v", body)
+		}
+		encoded, err := json.Marshal(Projection{
+			KnowledgeBaseID: "kb_update", Name: "更新后的库", Status: "enabled",
+			DefaultRAGProfile: ProfileReference{ProfileID: "profile_original", Version: 1},
+		})
+		if err != nil {
+			t.Fatalf("encode response: %v", err)
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(string(encoded))),
+		}, nil
+	})}
+	description := "保留说明"
+	projection, created, err := client.Update(
+		platformhttp.ContextWithRequestID(context.Background(), "req_update"),
+		UpdateRequest{KnowledgeBaseID: "kb_update", Name: "更新后的库", Description: &description},
+	)
+	if err != nil {
+		t.Fatalf("Update() error = %v", err)
+	}
+	if created || projection.KnowledgeBaseID != "kb_update" {
+		t.Fatalf("Update() = %#v, created=%v, want idempotent update projection", projection, created)
+	}
+}
+
+func TestClientUpdateSerializesExplicitDescriptionClearAsNull(t *testing.T) {
+	client, err := NewClient("https://rag.test", "rag-update-secret")
+	if err != nil {
+		t.Fatalf("NewClient() error = %v", err)
+	}
+	client.httpClient = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		var body map[string]any
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Fatalf("decode request: %v", err)
+		}
+		if value, ok := body["description"]; !ok || value != nil {
+			t.Fatalf("update body description = %#v, want explicit JSON null", body["description"])
+		}
+		encoded, err := json.Marshal(Projection{
+			KnowledgeBaseID: "kb_update_clear", Name: "清除说明", Status: "enabled",
+		})
+		if err != nil {
+			t.Fatalf("encode response: %v", err)
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(string(encoded))),
+		}, nil
+	})}
+
+	projection, _, err := client.Update(context.Background(), UpdateRequest{
+		KnowledgeBaseID: "kb_update_clear",
+		Name:            "清除说明",
+	})
+	if err != nil {
+		t.Fatalf("Update() error = %v", err)
+	}
+	if projection.KnowledgeBaseID != "kb_update_clear" {
+		t.Fatalf("projection = %#v, want explicit-clear update", projection)
+	}
+}
+
 func TestClientMapsRAGErrorsToStableCodesWithoutLeakingSecret(t *testing.T) {
 	const secret = "never-return-this-key"
 	for _, test := range []struct {
@@ -116,6 +205,37 @@ func TestClientMapsRAGErrorsToStableCodesWithoutLeakingSecret(t *testing.T) {
 				t.Fatalf("Register() error leaked internal key: %v", err)
 			}
 		})
+	}
+}
+
+func TestClientPreservesRAGRetryableErrorSemantics(t *testing.T) {
+	client, err := NewClient("https://rag.test", "test-key")
+	if err != nil {
+		t.Fatalf("NewClient() error = %v", err)
+	}
+	client.httpClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusBadGateway,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body: io.NopCloser(strings.NewReader(`{
+				"request_id":"req_rag_retryable",
+				"error":{"code":"RAG_DEPENDENCY_TIMEOUT","message":"请求超时","stage":"dependency","retryable":true,"details":{}
+				}
+			}`)),
+		}, nil
+	})}
+
+	_, _, err = client.Register(context.Background(), Registration{
+		KnowledgeBaseID: "kb_01J5P1D5CLIENT0000000000",
+		Name:            "超时测试库",
+		DefaultRAGProfile: ProfileReference{
+			ProfileID: "profile_default",
+			Version:   1,
+		},
+	})
+	var ragErr *Error
+	if !errors.As(err, &ragErr) || !ragErr.Retryable || ragErr.RequestID != "req_rag_retryable" {
+		t.Fatalf("RAG error = %#v, want retryable flag and request ID", err)
 	}
 }
 
@@ -260,6 +380,69 @@ func TestClientReindexDocumentRequestsNewIndexVersion(t *testing.T) {
 	}
 	if projection.DocumentID != "doc_retry" || projection.IndexVersion.Version != 2 || projection.IndexJob.JobID != "job_reindex" {
 		t.Fatalf("projection = %#v, want reindex projection", projection)
+	}
+}
+
+func TestClientReindexDocumentWithKeyPropagatesIdempotencyAndRequestID(t *testing.T) {
+	client, err := NewClient("https://rag.test", "reindex-secret")
+	if err != nil {
+		t.Fatalf("NewClient() error = %v", err)
+	}
+	client.httpClient = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Header.Get(platformhttp.RequestIDHeader) != "req_reindex_key" {
+			t.Fatalf("request id = %q, want req_reindex_key", request.Header.Get(platformhttp.RequestIDHeader))
+		}
+		if request.Header.Get("Idempotency-Key") != "reindex-command-1" {
+			t.Fatalf("idempotency key = %q, want reindex-command-1", request.Header.Get("Idempotency-Key"))
+		}
+		return &http.Response{
+			StatusCode: http.StatusAccepted,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body: io.NopCloser(strings.NewReader(`{
+				"document_id":"doc_retry","knowledge_base_id":"kb_retry","status":"queued",
+				"index_version":{"version":2,"status":"queued","chunk_count":null},
+				"index_job":{"job_id":"job_reindex","status":"queued"}
+			}`)),
+		}, nil
+	})}
+
+	_, err = client.ReindexDocumentWithKey(
+		platformhttp.ContextWithRequestID(context.Background(), "req_reindex_key"),
+		"kb_retry", "doc_retry", "reindex-command-1",
+	)
+	if err != nil {
+		t.Fatalf("ReindexDocumentWithKey() error = %v", err)
+	}
+}
+
+func TestClientDeleteDocumentWithKeyPropagatesIdempotencyAndRequestID(t *testing.T) {
+	client, err := NewClient("https://rag.test", "delete-secret")
+	if err != nil {
+		t.Fatalf("NewClient() error = %v", err)
+	}
+	client.httpClient = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Method != http.MethodDelete || request.URL.Path != "/v1/knowledge-bases/kb_delete/documents/doc_delete" {
+			t.Fatalf("request = %s %s, want document delete", request.Method, request.URL.Path)
+		}
+		if request.Header.Get(platformhttp.RequestIDHeader) != "req_delete_key" {
+			t.Fatalf("request id = %q, want req_delete_key", request.Header.Get(platformhttp.RequestIDHeader))
+		}
+		if request.Header.Get("Idempotency-Key") != "delete-command-1" {
+			t.Fatalf("idempotency key = %q, want delete-command-1", request.Header.Get("Idempotency-Key"))
+		}
+		return &http.Response{
+			StatusCode: http.StatusNoContent,
+			Header:     http.Header{},
+			Body:       io.NopCloser(strings.NewReader("")),
+		}, nil
+	})}
+
+	err = client.DeleteDocumentWithKey(
+		platformhttp.ContextWithRequestID(context.Background(), "req_delete_key"),
+		"kb_delete", "doc_delete", "delete-command-1",
+	)
+	if err != nil {
+		t.Fatalf("DeleteDocumentWithKey() error = %v", err)
 	}
 }
 

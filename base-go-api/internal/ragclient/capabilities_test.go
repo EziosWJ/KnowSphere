@@ -40,11 +40,11 @@ func TestClientCapabilitiesReadsIndependentStatusesWithInternalAuth(t *testing.T
 	if err != nil {
 		t.Fatalf("Capabilities() error = %v", err)
 	}
-	if report.Capabilities["knowledge_management"].Status != "available" {
-		t.Fatalf("management status = %#v, want available", report.Capabilities["knowledge_management"])
+	if report.Capabilities.KnowledgeManagement.Status != "available" {
+		t.Fatalf("management status = %#v, want available", report.Capabilities.KnowledgeManagement)
 	}
-	if report.Capabilities["worker"].Reason != "HEARTBEAT_EXPIRED" {
-		t.Fatalf("worker capability = %#v, want safe heartbeat reason", report.Capabilities["worker"])
+	if report.Capabilities.Worker.Reason != "HEARTBEAT_EXPIRED" {
+		t.Fatalf("worker capability = %#v, want safe heartbeat reason", report.Capabilities.Worker)
 	}
 }
 
