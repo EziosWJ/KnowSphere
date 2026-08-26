@@ -79,6 +79,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.retrieval_service,
         pipeline_factory,
         insufficient_answer="根据当前检索到的资料，暂无法给出可靠答案。",
+        request_budget_seconds=resolved_settings.request.budget_seconds,
+        cleanup_margin_seconds=resolved_settings.request.cleanup_margin_seconds,
+        model_stage_timeout_seconds=resolved_settings.models.timeout_seconds,
     )
     app.state.chat_stream_service = ChatStreamService(
         app.state.retrieval_service,

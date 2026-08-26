@@ -80,14 +80,95 @@
                   "$ref": "#/components/schemas/KnowledgeBaseResponse"
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "200": {
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "幂等注册已存在"
+          },
+          "401": {
+            "description": "内部鉴权失败",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "资源冲突",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求或 Profile 无效",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
                 }
               }
             }
@@ -136,14 +217,84 @@
                   "$ref": "#/components/schemas/KnowledgeBaseListResponse"
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "内部鉴权失败",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "资源冲突",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求或 Profile 无效",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
                 }
               }
             }
@@ -183,14 +334,84 @@
                   "$ref": "#/components/schemas/KnowledgeBaseResponse"
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "内部鉴权失败",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "资源冲突",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求或 Profile 无效",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
                 }
               }
             }
@@ -238,14 +459,84 @@
                   "$ref": "#/components/schemas/KnowledgeBaseResponse"
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "内部鉴权失败",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "资源冲突",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求或 Profile 无效",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
                 }
               }
             }
@@ -276,14 +567,84 @@
         ],
         "responses": {
           "204": {
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "内部鉴权失败",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "资源冲突",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求或 Profile 无效",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
                 }
               }
             }
@@ -386,6 +747,14 @@
           },
           "401": {
             "description": "内部鉴权失败",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -396,6 +765,14 @@
           },
           "404": {
             "description": "资源不存在",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -405,11 +782,37 @@
             }
           },
           "422": {
-            "description": "Validation Error",
+            "description": "参数无效",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "状态未知或服务内部错误",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
                 }
               }
             }
@@ -445,18 +848,156 @@
               "type": "string",
               "title": "Document Id"
             }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "responses": {
           "204": {
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "内部鉴权失败",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "命令冲突",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "文档过大",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数或状态无效",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务内部错误",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
                 }
               }
             }
@@ -501,6 +1042,22 @@
               ],
               "title": "Idempotency-Key"
             }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
+            }
           }
         ],
         "requestBody": {
@@ -522,14 +1079,138 @@
                   "$ref": "#/components/schemas/DocumentResponse"
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "内部鉴权失败",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "命令冲突",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "文档过大",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数或状态无效",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务内部错误",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "幂等复用",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentResponse"
                 }
               }
             }
@@ -567,6 +1248,38 @@
               "type": "string",
               "title": "Document Id"
             }
+          },
+          {
+            "name": "X-Request-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "responses": {
@@ -578,14 +1291,138 @@
                   "$ref": "#/components/schemas/DocumentResponse"
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "内部鉴权失败",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "命令冲突",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "文档过大",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数或状态无效",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务内部错误",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "幂等复用",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentResponse"
                 }
               }
             }
@@ -653,6 +1490,14 @@
           },
           "401": {
             "description": "内部鉴权失败",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -663,6 +1508,14 @@
           },
           "404": {
             "description": "资源不存在",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -672,11 +1525,37 @@
             }
           },
           "422": {
-            "description": "Validation Error",
+            "description": "参数无效",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "状态未知或服务内部错误",
+            "headers": {
+              "X-Request-ID": {
+                "description": "跨服务请求 ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
                 }
               }
             }
@@ -889,6 +1768,10 @@
             "type": "string",
             "title": "Stage"
           },
+          "retryable": {
+            "type": "boolean",
+            "title": "Retryable"
+          },
           "details": {
             "title": "Details"
           }
@@ -898,6 +1781,7 @@
           "code",
           "message",
           "stage",
+          "retryable",
           "details"
         ],
         "title": "ApiErrorBody"
@@ -1315,6 +2199,12 @@
           },
           "status": {
             "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed"
+            ],
             "title": "Status"
           },
           "active_index_version": {
@@ -1431,6 +2321,12 @@
           },
           "status": {
             "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed"
+            ],
             "title": "Status"
           },
           "attempts": {
@@ -1561,6 +2457,12 @@
           },
           "status": {
             "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed"
+            ],
             "title": "Status"
           },
           "chunk_count": {
@@ -1810,9 +2712,16 @@
       "UpdateKnowledgeBaseRequest": {
         "properties": {
           "name": {
-            "type": "string",
-            "maxLength": 200,
-            "minLength": 1,
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Name"
           },
           "description": {
@@ -1826,16 +2735,10 @@
               }
             ],
             "title": "Description"
-          },
-          "default_rag_profile": {
-            "$ref": "#/components/schemas/RagProfileReferenceRequest"
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "name"
-        ],
         "title": "UpdateKnowledgeBaseRequest"
       },
       "ValidationError": {

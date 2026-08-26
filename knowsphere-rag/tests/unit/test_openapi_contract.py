@@ -14,6 +14,11 @@ def test_committed_openapi_matches_runtime_contract() -> None:
 
 def test_status_contract_documents_request_id_and_stable_errors() -> None:
     contract = create_app().openapi()
+    components = contract["components"]["schemas"]
+    execution_states = ["queued", "running", "succeeded", "failed"]
+    for schema_name in ("DocumentResponse", "IndexVersionResponse", "IndexJobResponse"):
+        assert components[schema_name]["properties"]["status"]["enum"] == execution_states
+    assert components["ApiErrorBody"]["properties"]["retryable"]["type"] == "boolean"
     for path in (
         "/v1/knowledge-bases/{knowledge_base_id}/documents/{document_id}",
         "/v1/index-jobs/{job_id}",
@@ -23,6 +28,14 @@ def test_status_contract_documents_request_id_and_stable_errors() -> None:
         for status_code in ("401", "404"):
             schema = operation["responses"][status_code]["content"]["application/json"]["schema"]
             assert schema["$ref"] == "#/components/schemas/ApiErrorEnvelope"
+
+    reindex = contract["paths"]["/v1/knowledge-bases/{knowledge_base_id}/documents/{document_id}/reindex"]["post"]
+    assert "Idempotency-Key" in {parameter["name"] for parameter in reindex["parameters"]}
+    assert "X-Request-ID" in {parameter["name"] for parameter in reindex["parameters"]}
+    assert "409" in reindex["responses"]
+    delete = contract["paths"]["/v1/knowledge-bases/{knowledge_base_id}/documents/{document_id}"]["delete"]
+    assert "Idempotency-Key" in {parameter["name"] for parameter in delete["parameters"]}
+    assert "X-Request-ID" in {parameter["name"] for parameter in delete["parameters"]}
 
 
 def test_chat_contract_documents_request_id_and_stable_error_responses() -> None:

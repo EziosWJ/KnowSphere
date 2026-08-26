@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from contextlib import asynccontextmanager
 from typing import Any
@@ -153,13 +154,41 @@ class PostgresDocumentRepository:
             )
         return _to_status(row) if row else None
 
-    async def create_reindex(self, document: Document) -> DocumentSubmission:
+    async def create_reindex(
+        self, document: Document, *, idempotency_key: str | None = None
+    ) -> DocumentSubmission:
         async with self._connection() as connection:
             async with connection.transaction():
                 await connection.fetchrow(
                     "SELECT document_id FROM rag.document WHERE document_id = $1 FOR UPDATE",
                     document.document_id,
                 )
+                if idempotency_key is not None:
+                    await connection.execute(
+                        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                        f"{document.document_id}:{idempotency_key}",
+                    )
+                    existing = await connection.fetchrow(
+                        """
+                        SELECT d.*, iv.version, iv.status AS index_status, iv.chunk_count,
+                               iv.knowledge_base_index_version,
+                               iv.created_at AS index_created_at, iv.published_claim_token,
+                               j.job_id, j.document_index_version, j.status AS job_status,
+                               j.attempts, j.queued_at, j.started_at, j.finished_at,
+                               j.error_code, j.error_stage, j.error_message,
+                               j.lease_expires_at, j.last_claimed_by, j.claim_token
+                        FROM rag.index_job j
+                        JOIN rag.document d ON d.document_id = j.document_id
+                        JOIN rag.document_index_version iv
+                          ON iv.document_id = j.document_id
+                         AND iv.version = j.document_index_version
+                        WHERE j.job_id = $1 AND j.document_id = $2
+                        """,
+                        _reindex_job_id(document.document_id, idempotency_key),
+                        document.document_id,
+                    )
+                    if existing:
+                        return _to_submission(existing, created=False)
                 active_knowledge_base_index_version = await connection.fetchval(
                     "SELECT active_index_version FROM rag.knowledge_base WHERE knowledge_base_id = $1",
                     document.knowledge_base_id,
@@ -182,7 +211,11 @@ class PostgresDocumentRepository:
                     knowledge_base_index_version=int(active_knowledge_base_index_version),
                 )
                 job = IndexJob(
-                    job_id=new_prefixed_ulid("job_"),
+                    job_id=(
+                        _reindex_job_id(document.document_id, idempotency_key)
+                        if idempotency_key is not None
+                        else new_prefixed_ulid("job_")
+                    ),
                     document_id=document.document_id,
                     document_index_version=version.version,
                     status="queued",
@@ -724,3 +757,8 @@ def _safe_error_message(code: str) -> str:
         "INDEXING_FAILED": "索引 Worker 执行失败",
         "WORKER_LEASE_EXHAUSTED": "索引 Worker 尝试次数已耗尽",
     }.get(code, "索引 Worker 执行失败")
+
+
+def _reindex_job_id(document_id: str, idempotency_key: str) -> str:
+    digest = hashlib.sha256(f"{document_id}:{idempotency_key}".encode()).hexdigest()[:32]
+    return f"job_{digest}"

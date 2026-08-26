@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from knowsphere_rag.application.documents import DocumentService
+from knowsphere_rag.application.documents import DocumentCleanupError, DocumentService
 from knowsphere_rag.application.knowledge_bases import KnowledgeBaseService
 from knowsphere_rag.bootstrap.config import SecuritySettings, Settings
 from knowsphere_rag.domain.documents import Document
@@ -204,6 +204,11 @@ class _DeleteDocumentApiService:
         return None
 
 
+class _CleanupPendingDocumentApiService:
+    async def delete(self, *, knowledge_base_id: str, document_id: str) -> None:
+        raise DocumentCleanupError("执行副本清理失败")
+
+
 class _DeleteKnowledgeBaseApiService:
     async def delete(self, *, knowledge_base_id: str) -> None:
         return None
@@ -227,3 +232,28 @@ async def test_delete_routes_are_internal_and_return_no_content() -> None:
 
     assert document.status_code == 204
     assert knowledge_base.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_delete_cleanup_failure_is_stable_and_retryable() -> None:
+    app = create_app(Settings(security=SecuritySettings(internal_api_key="test-key")))
+    app.state.document_service = _CleanupPendingDocumentApiService()
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.delete(
+            "/v1/knowledge-bases/kb_delete/documents/doc_delete",
+            headers={"X-API-Key": "test-key", "X-Request-ID": "req_delete_retry"},
+        )
+
+    assert response.status_code == 502
+    assert response.headers["X-Request-ID"] == "req_delete_retry"
+    assert response.json()["request_id"] == "req_delete_retry"
+    assert response.json()["error"] == {
+        "code": "DOCUMENT_CLEANUP_PENDING",
+        "message": "执行副本清理失败",
+        "stage": "delete",
+        "retryable": True,
+        "details": {},
+    }

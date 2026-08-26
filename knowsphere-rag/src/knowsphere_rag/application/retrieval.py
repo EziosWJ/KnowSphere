@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any, Protocol
 
 from haystack import AsyncPipeline, Document
 
+from knowsphere_rag.application.deadline import RequestBudget, RequestBudgetExceeded
 from knowsphere_rag.domain.retrieval import (
     ActiveKnowledgeBaseIndex,
     RetrievalCandidate,
@@ -68,6 +70,9 @@ class RetrievalService:
         metadata_filter: dict[str, Any],
         debug: bool,
         request_id: str = "req_unknown",
+        deadline: float | None = None,
+        stage_cap_seconds: float | None = None,
+        cleanup_margin_seconds: float = 0,
     ) -> RetrievalResult:
         normalized_query = query.strip()
         if not normalized_query:
@@ -95,26 +100,36 @@ class RetrievalService:
         pipeline = self._pipelines.retrieval_pipeline(
             profile.rag_profile_id, profile.rag_profile_version
         )
+        stage_timeout: float | None = None
+        if stage_cap_seconds is not None:
+            if deadline is None:
+                stage_timeout = stage_cap_seconds
+            else:
+                stage_timeout = RequestBudget(
+                    deadline=deadline,
+                    cleanup_margin_seconds=cleanup_margin_seconds,
+                ).stage_timeout("retrieval", stage_cap_seconds)
+        pipeline_data = {
+            "query_rewrite": {
+                "query": normalized_query,
+                "enabled": bool(config.get("query_rewrite_enabled", False)),
+            },
+            "retriever": {
+                "filters": _build_filters(indexes, metadata_filter),
+                "top_k": top_k,
+            },
+            "score_filter": {"min_score": float(config.get("min_vector_score", 0.0))},
+            "reranker": {
+                "enabled": bool(config.get("reranker_enabled", True)),
+                "required": bool(config.get("reranker_required", False)),
+                "top_k": rerank_top_k,
+            },
+        }
+        if stage_timeout is not None:
+            pipeline_data["reranker"]["stage_timeout_seconds"] = stage_timeout
         try:
-            output = await pipeline.run_async(
-                data={
-                    "query_rewrite": {
-                        "query": normalized_query,
-                        "enabled": bool(config.get("query_rewrite_enabled", False)),
-                    },
-                    "retriever": {
-                        "filters": _build_filters(indexes, metadata_filter),
-                        "top_k": top_k,
-                    },
-                    "score_filter": {
-                        "min_score": float(config.get("min_vector_score", 0.0))
-                    },
-                    "reranker": {
-                        "enabled": bool(config.get("reranker_enabled", True)),
-                        "required": bool(config.get("reranker_required", False)),
-                        "top_k": rerank_top_k,
-                    },
-                },
+            run = pipeline.run_async(
+                data=pipeline_data,
                 include_outputs_from={
                     "query_rewrite",
                     "query_embedder",
@@ -123,6 +138,9 @@ class RetrievalService:
                     "reranker",
                 },
             )
+            output = await asyncio.wait_for(run, timeout=stage_timeout) if stage_timeout is not None else await run
+        except asyncio.TimeoutError as exc:
+            raise RequestBudgetExceeded("retrieval") from exc
         except Exception as exc:
             if "query_embedder" in str(exc).lower() or "embedding" in str(exc).lower():
                 raise ModelClientError("embedding", "Embedding 服务不可用或响应无效") from exc

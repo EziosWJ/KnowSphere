@@ -30,6 +30,7 @@ from knowsphere_rag.domain.knowledge_base import (
     RagProfileReference,
 )
 from knowsphere_rag.infrastructure.document_storage import LocalDocumentStorage
+from knowsphere_rag.infrastructure.document_repository import _reindex_job_id
 from knowsphere_rag.bootstrap.config import SecuritySettings, Settings
 from knowsphere_rag.main import create_app
 from knowsphere_rag.pipelines.components import IndexMetadataComponent, TokenWindowSplitter
@@ -37,6 +38,15 @@ from knowsphere_rag.pipelines.factory import SUPPORTED_MIME_TYPES
 
 
 PROFILE = RagProfileReference(DEFAULT_RAG_PROFILE_ID, DEFAULT_RAG_PROFILE_VERSION)
+
+
+def test_reindex_idempotency_key_reuses_existing_job_identity_without_new_schema() -> None:
+    first = _reindex_job_id("doc_reindex", "retry-1")
+    assert first == _reindex_job_id("doc_reindex", "retry-1")
+    assert first.startswith("job_")
+    assert len(first) <= 64
+    assert first != _reindex_job_id("doc_reindex", "retry-2")
+    assert first != _reindex_job_id("doc_other", "retry-1")
 
 
 class _Repository:
@@ -52,6 +62,7 @@ class _Repository:
             updated_at=now,
         )
         self.submission: DocumentSubmission | None = None
+        self.reindex_submissions: dict[str, DocumentSubmission] = {}
 
     async def get_knowledge_base(self, knowledge_base_id: str) -> KnowledgeBase | None:
         return self.knowledge_base if knowledge_base_id == self.knowledge_base.knowledge_base_id else None
@@ -74,9 +85,19 @@ class _Repository:
             return self.submission.document
         return None
 
-    async def create_reindex(self, document: Document) -> DocumentSubmission:
+    async def create_reindex(
+        self, document: Document, *, idempotency_key: str | None = None
+    ) -> DocumentSubmission:
         assert self.submission is not None
-        return DocumentSubmission(
+        if idempotency_key is not None and idempotency_key in self.reindex_submissions:
+            previous = self.reindex_submissions[idempotency_key]
+            return DocumentSubmission(
+                document=previous.document,
+                index_version=previous.index_version,
+                job=previous.job,
+                created=False,
+            )
+        result = DocumentSubmission(
             document=document,
             index_version=DocumentIndexVersion(
                 document.document_id, 2, document.rag_profile, document.content_hash, "queued", None
@@ -84,6 +105,9 @@ class _Repository:
             job=IndexJob("job_reindex", document.document_id, 2, "queued"),
             created=True,
         )
+        if idempotency_key is not None:
+            self.reindex_submissions[idempotency_key] = result
+        return result
 
     async def delete_document(self, knowledge_base_id: str, document_id: str) -> Document | None:
         document = await self.get_document(knowledge_base_id, document_id)
@@ -167,7 +191,11 @@ async def test_upload_api_returns_created_then_reused_document(tmp_path: Path) -
         document_id = created.json()["document_id"]
         reindexed = await client.post(
             f"/v1/knowledge-bases/kb_test/documents/{document_id}/reindex",
-            headers={"X-API-Key": "test-key"},
+            headers={"X-API-Key": "test-key", "Idempotency-Key": "reindex-1"},
+        )
+        reindexed_again = await client.post(
+            f"/v1/knowledge-bases/kb_test/documents/{document_id}/reindex",
+            headers={"X-API-Key": "test-key", "Idempotency-Key": "reindex-1"},
         )
         deleted = await client.delete(
             f"/v1/knowledge-bases/kb_test/documents/{document_id}",
@@ -181,6 +209,8 @@ async def test_upload_api_returns_created_then_reused_document(tmp_path: Path) -
     assert reused.json()["document_id"] == created.json()["document_id"]
     assert reindexed.status_code == 202
     assert reindexed.json()["index_version"]["version"] == 2
+    assert reindexed_again.status_code == 200
+    assert reindexed_again.json()["index_job"]["job_id"] == reindexed.json()["index_job"]["job_id"]
     assert deleted.status_code == 204
 
 

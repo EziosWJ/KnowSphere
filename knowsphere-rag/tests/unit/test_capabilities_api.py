@@ -52,3 +52,35 @@ async def test_capability_api_contract_exposes_all_five_independent_capabilities
     assert response_schema["$ref"].endswith("/CapabilityReportResponse")
     schema = app.openapi()["components"]["securitySchemes"]["APIKeyHeader"]
     assert schema == {"type": "apiKey", "in": "header", "name": "X-API-Key"}
+
+    components = app.openapi()["components"]["schemas"]
+    capability_set = components["CapabilitySetResponse"]
+    assert set(capability_set["properties"]) == {
+        "knowledge_management",
+        "indexing",
+        "question_answering",
+        "worker",
+        "reranker",
+    }
+    assert capability_set["required"] == [
+        "knowledge_management",
+        "indexing",
+        "question_answering",
+        "worker",
+        "reranker",
+    ]
+
+    status = components["CapabilityStatusResponse"]
+    assert status["additionalProperties"] is False
+    assert status["required"] == ["status", "reason"]
+    assert status["properties"]["status"]["enum"] == [
+        "available",
+        "unavailable",
+        "degraded",
+    ]
+    assert status["properties"]["missing"]["anyOf"][0]["items"]["enum"] == [
+        "base_url",
+        "model",
+        "api_key",
+        "health_url",
+    ]

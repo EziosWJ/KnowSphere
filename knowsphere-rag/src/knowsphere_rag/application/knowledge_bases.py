@@ -108,34 +108,41 @@ class KnowledgeBaseService:
         self,
         *,
         knowledge_base_id: str,
-        name: str,
-        description: str | None,
-        default_rag_profile: RagProfileReference,
+        name: str | None = None,
+        description: str | None = None,
+        name_set: bool | None = None,
+        description_set: bool | None = None,
     ) -> tuple[KnowledgeBase, bool]:
         normalized_id = knowledge_base_id.strip()
-        normalized_name = name.strip()
         if not normalized_id:
             raise ValueError("knowledge_base_id 不能为空")
         if not normalized_id.startswith("kb_"):
             raise ValueError("knowledge_base_id 必须以 kb_ 开头")
-        if not normalized_name:
-            raise ValueError("知识库名称不能为空")
-        if not await self._repository.profile_is_enabled(default_rag_profile):
-            raise ProfileNotFoundError
+        if name_set is None:
+            name_set = name is not None
+        if description_set is None:
+            description_set = description is not None
+        if not name_set and not description_set:
+            raise ValueError("至少提交 name 或 description")
         existing = await self._repository.get(normalized_id)
         if existing is None:
-            return await self.register(
-                knowledge_base_id=normalized_id,
-                name=normalized_name,
-                description=description,
-                default_rag_profile=default_rag_profile,
-            )
+            raise KnowledgeBaseNotFoundError
+        normalized_name = existing.name
+        if name_set:
+            if name is None or not name.strip():
+                raise ValueError("知识库名称不能为空")
+            normalized_name = name.strip()
+        normalized_description = existing.description
+        if description_set:
+            normalized_description = description.strip() if description else None
         knowledge_base = KnowledgeBase(
             knowledge_base_id=normalized_id,
             name=normalized_name,
-            description=description.strip() if description else None,
+            description=normalized_description,
             status=existing.status,
-            default_rag_profile=default_rag_profile,
+            # Ordinary metadata edits must retain the execution profile. A
+            # future profile-switch command will use a separate boundary.
+            default_rag_profile=existing.default_rag_profile,
             created_at=existing.created_at,
             updated_at=datetime.now(UTC),
             active_index_version=existing.active_index_version,

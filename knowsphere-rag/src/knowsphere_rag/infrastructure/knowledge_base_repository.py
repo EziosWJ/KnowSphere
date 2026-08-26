@@ -171,34 +171,12 @@ class PostgresKnowledgeBaseRepository:
                         UPDATE rag.knowledge_base
                         SET name = $2,
                             description = $3,
-                            default_rag_profile_id = $4,
-                            default_rag_profile_version = $5,
                             updated_at = CURRENT_TIMESTAMP
                         WHERE knowledge_base_id = $1
                         """,
                         knowledge_base.knowledge_base_id,
                         knowledge_base.name,
                         knowledge_base.description,
-                        knowledge_base.default_rag_profile.profile_id,
-                        knowledge_base.default_rag_profile.version,
-                    )
-                    await connection.execute(
-                        """
-                        UPDATE rag.knowledge_base_index_version index_version
-                        SET rag_profile_id = $2,
-                            rag_profile_version = $3,
-                            embedding_model_alias = COALESCE(profile.index_config->>'embedding_model_alias', 'default'),
-                            embedding_dimension = NULLIF(profile.index_config->>'embedding_dimension', '')::integer
-                        FROM rag.rag_profile profile, rag.knowledge_base kb
-                        WHERE index_version.knowledge_base_id = $1
-                          AND kb.knowledge_base_id = index_version.knowledge_base_id
-                          AND index_version.version = kb.active_index_version
-                          AND profile.profile_id = $2
-                          AND profile.version = $3
-                        """,
-                        knowledge_base.knowledge_base_id,
-                        knowledge_base.default_rag_profile.profile_id,
-                        knowledge_base.default_rag_profile.version,
                     )
                     row = await connection.fetchrow(
                         """

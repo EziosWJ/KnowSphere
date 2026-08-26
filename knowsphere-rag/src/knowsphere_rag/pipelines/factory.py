@@ -230,6 +230,7 @@ class HaystackPipelineFactory:
         pipeline.connect("context.sufficient", "answer_prompt.sufficient")
         pipeline.connect("answer_prompt.prompt", "answer_generator.messages")
         pipeline.connect("answer_prompt.sufficient", "answer_generator.sufficient")
+        pipeline.connect("answer_prompt.stage_timeout_seconds", "answer_generator.stage_timeout_seconds")
         pipeline.connect("answer_generator.replies", "citation_validator.replies")
         pipeline.connect("context.candidates", "citation_validator.candidates")
         return pipeline

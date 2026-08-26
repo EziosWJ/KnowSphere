@@ -94,6 +94,15 @@ class _ReindexFailedStatusService(_StatusService):
         return await self.get_job_status(job_id="job_status")
 
 
+class _UnknownStatusService(_StatusService):
+    async def get_status(self, *, knowledge_base_id: str, document_id: str):
+        value = await super().get_status(
+            knowledge_base_id=knowledge_base_id, document_id=document_id
+        )
+        value.index_job.status = "paused"
+        return value
+
+
 async def test_document_status_api_returns_execution_projection_with_attempts_and_timestamps() -> None:
     app = create_app(Settings(security=SecuritySettings(internal_api_key="test-key")))
     app.state.document_service = _StatusService()
@@ -163,3 +172,27 @@ async def test_document_status_uses_latest_job_state_and_keeps_prior_active_chun
     assert payload["active_chunk_count"] == 12
     assert payload["index_version"]["version"] == 2
     assert payload["index_version"]["status"] == "failed"
+
+
+async def test_document_status_rejects_unknown_execution_state_with_safe_error() -> None:
+    app = create_app(Settings(security=SecuritySettings(internal_api_key="test-key")))
+    app.state.document_service = _UnknownStatusService()
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.get(
+            "/v1/knowledge-bases/kb_status/documents/doc_status",
+            headers={"X-API-Key": "test-key", "X-Request-ID": "req_unknown_status"},
+        )
+
+    assert response.status_code == 500
+    assert response.headers["X-Request-ID"] == "req_unknown_status"
+    assert response.json()["request_id"] == "req_unknown_status"
+    assert response.json()["error"] == {
+        "code": "DOCUMENT_EXECUTION_STATE_UNKNOWN",
+        "message": "文档执行状态未知",
+        "stage": "execution_state",
+        "retryable": False,
+        "details": {},
+    }

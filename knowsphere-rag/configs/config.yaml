@@ -12,8 +12,12 @@ database:
 security:
   internal_api_key: null
 
+request:
+  budget_seconds: 12
+  cleanup_margin_seconds: 1
+
 models:
-  timeout_seconds: 3
+  timeout_seconds: 10
   embedding:
     health_url: null
   reranker:

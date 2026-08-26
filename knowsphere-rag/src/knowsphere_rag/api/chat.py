@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from knowsphere_rag.api.auth import require_internal_api_key
 from knowsphere_rag.api.errors import ApiError, ApiErrorEnvelope
+from knowsphere_rag.application.deadline import RequestBudget, RequestBudgetExceeded
 from knowsphere_rag.application.chat import ChatService
 from knowsphere_rag.application.retrieval import (
     IncompatibleKnowledgeBaseIndexesError,
@@ -71,16 +72,39 @@ _REQUEST_ID_HEADER = {
     },
 )
 async def chat(body: ChatRequest, request: Request, service: ChatService = Depends(_service)) -> ChatResponse:
+    settings = request.app.state.settings
+    budget = RequestBudget.from_headers(
+        request.headers,
+        configured_budget_seconds=settings.request.budget_seconds,
+        cleanup_margin_seconds=settings.request.cleanup_margin_seconds,
+    )
     try:
         result = await service.answer(
             request_id=request.state.request_id,
             query=body.query,
             knowledge_base_ids=body.knowledge_base_ids,
             metadata_filter=body.metadata_filter,
-            debug=body.debug,
+            # The product trial is a non-debug diagnostic. Keep the internal
+            # request schema compatible, but never enable debug through it.
+            debug=False,
+            deadline=budget.deadline,
         )
+    except RequestBudgetExceeded as exc:
+        raise ApiError(
+            status_code=504,
+            code="TRIAL_REQUEST_TIMEOUT",
+            message="知识库试问超时",
+            stage=exc.stage,
+            retryable=True,
+        ) from exc
     except ModelClientError as exc:
-        raise ApiError(status_code=503, code="MODEL_UNAVAILABLE", message=str(exc), stage=exc.stage) from exc
+        raise ApiError(
+            status_code=503,
+            code=exc.code,
+            message=str(exc),
+            stage=exc.stage,
+            retryable=exc.retryable,
+        ) from exc
     except IncompatibleKnowledgeBaseIndexesError as exc:
         raise ApiError(
             status_code=422,

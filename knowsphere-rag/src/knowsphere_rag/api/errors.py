@@ -14,6 +14,7 @@ class ApiErrorBody(BaseModel):
     code: str
     message: str
     stage: str
+    retryable: bool
     details: Any
 
 
@@ -30,12 +31,14 @@ class ApiError(Exception):
         code: str,
         message: str,
         stage: str = "api",
+        retryable: bool = False,
         details: Any = None,
     ) -> None:
         self.status_code = status_code
         self.code = code
         self.message = message
         self.stage = stage
+        self.retryable = retryable
         self.details = details if details is not None else {}
 
 
@@ -49,6 +52,7 @@ def error_response(request: Request, error: ApiError) -> JSONResponse:
                 "code": error.code,
                 "message": error.message,
                 "stage": error.stage,
+                "retryable": error.retryable,
                 "details": error.details,
             },
         },

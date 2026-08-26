@@ -160,6 +160,7 @@ async def test_internal_api_key_and_error_contract_are_enforced() -> None:
             "code": "UNAUTHORIZED",
             "message": "无效的 API Key",
             "stage": "authentication",
+            "retryable": False,
             "details": {},
         },
     }
@@ -211,3 +212,77 @@ async def test_upstream_projection_can_be_updated_by_stable_id() -> None:
     assert updated.status_code == 200
     assert updated.json()["name"] == "已更新库"
     assert updated.json()["description"] == "最新描述"
+
+
+async def test_ordinary_update_can_explicitly_clear_description() -> None:
+    async with _client() as client:
+        payload = {
+            "knowledge_base_id": "kb_01J5P1D5CLEARUPDATE00000000",
+            "name": "清除说明的库",
+            "description": "待清除",
+        }
+        created = await client.post(
+            "/v1/knowledge-bases", headers={"X-API-Key": "test-key"}, json=payload
+        )
+        cleared = await client.put(
+            f"/v1/knowledge-bases/{payload['knowledge_base_id']}",
+            headers={"X-API-Key": "test-key"},
+            json={"description": None},
+        )
+
+    assert created.status_code == 201
+    assert cleared.status_code == 200
+    assert cleared.json()["description"] is None
+    assert cleared.json()["default_rag_profile"] == created.json()["default_rag_profile"]
+
+
+async def test_ordinary_update_preserves_profile_and_rejects_profile_switch() -> None:
+    async with _client() as client:
+        payload = {
+            "knowledge_base_id": "kb_01J5P1D5PROFILE00000000000",
+            "name": "保留 Profile 的库",
+            "description": "原始说明",
+        }
+        created = await client.post(
+            "/v1/knowledge-bases", headers={"X-API-Key": "test-key"}, json=payload
+        )
+        updated = await client.put(
+            f"/v1/knowledge-bases/{payload['knowledge_base_id']}",
+            headers={"X-API-Key": "test-key"},
+            json={"name": "只改名称"},
+        )
+        profile_switch = await client.put(
+            f"/v1/knowledge-bases/{payload['knowledge_base_id']}",
+            headers={"X-API-Key": "test-key"},
+            json={
+                "name": "不应切换",
+                "default_rag_profile": {"profile_id": "profile_other", "version": 1},
+            },
+        )
+
+    assert created.status_code == 201
+    assert updated.status_code == 200
+    assert updated.json()["default_rag_profile"] == created.json()["default_rag_profile"]
+    assert updated.json()["description"] == "原始说明"
+    assert profile_switch.status_code == 422
+    assert profile_switch.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+async def test_ordinary_update_rejects_empty_payload() -> None:
+    async with _client() as client:
+        payload = {
+            "knowledge_base_id": "kb_01J5P1D5EMPTYUPDATE000000000",
+            "name": "不应空更新的库",
+        }
+        created = await client.post(
+            "/v1/knowledge-bases", headers={"X-API-Key": "test-key"}, json=payload
+        )
+        empty = await client.put(
+            f"/v1/knowledge-bases/{payload['knowledge_base_id']}",
+            headers={"X-API-Key": "test-key"},
+            json={},
+        )
+
+    assert created.status_code == 201
+    assert empty.status_code == 422
+    assert empty.json()["error"]["code"] == "VALIDATION_ERROR"

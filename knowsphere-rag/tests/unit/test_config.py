@@ -41,6 +41,18 @@ database:
     assert settings.security.internal_api_key == "internal-key"
 
 
+def test_request_budget_requires_cleanup_margin(tmp_path: Path) -> None:
+    (tmp_path / "config.yaml").write_text(
+        "request:\n  budget_seconds: 2\n  cleanup_margin_seconds: 2\n",
+        encoding="utf-8",
+    )
+
+    import pytest
+
+    with pytest.raises(ValueError, match="cleanup_margin_seconds"):
+        load_settings(config_dir=tmp_path, environ={})
+
+
 def test_asyncpg_url_uses_configured_credentials_and_drops_sslmode(tmp_path: Path) -> None:
     (tmp_path / "config.yaml").write_text(
         """

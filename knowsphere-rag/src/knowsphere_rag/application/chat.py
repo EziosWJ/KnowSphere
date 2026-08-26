@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any, Protocol
 
@@ -12,6 +13,7 @@ from knowsphere_rag.application.retrieval import (
     KnowledgeBaseIndexesUnavailableError,
     RetrievalService,
 )
+from knowsphere_rag.application.deadline import RequestBudget, RequestBudgetExceeded
 from knowsphere_rag.domain.chat import ChatResult
 from knowsphere_rag.infrastructure.model_clients import ModelClientError
 
@@ -27,10 +29,16 @@ class ChatService:
         pipelines: AnswerPipelineFactory,
         *,
         insufficient_answer: str,
+        request_budget_seconds: float = 60,
+        cleanup_margin_seconds: float = 1,
+        model_stage_timeout_seconds: float = 30,
     ) -> None:
         self._retrieval = retrieval
         self._pipeline = pipelines.answer_pipeline(retrieval)
         self._insufficient_answer = insufficient_answer
+        self._request_budget_seconds = request_budget_seconds
+        self._cleanup_margin_seconds = cleanup_margin_seconds
+        self._model_stage_timeout_seconds = model_stage_timeout_seconds
 
     async def answer(
         self,
@@ -40,21 +48,48 @@ class ChatService:
         knowledge_base_ids: list[str],
         metadata_filter: dict[str, Any],
         debug: bool,
+        deadline: float | None = None,
     ) -> ChatResult:
+        budget = (
+            RequestBudget(deadline=deadline, cleanup_margin_seconds=self._cleanup_margin_seconds)
+            if deadline is not None
+            else RequestBudget.local(
+                configured_budget_seconds=self._request_budget_seconds,
+                cleanup_margin_seconds=self._cleanup_margin_seconds,
+            )
+        )
+        timeout = budget.remaining_seconds()
+        if timeout <= 0:
+            raise RequestBudgetExceeded("request")
         started = time.perf_counter()
         try:
-            output = await self._pipeline.run_async(
-                data={
-                    "retrieval": {
-                        "request_id": request_id,
-                        "query": query,
-                        "knowledge_base_ids": knowledge_base_ids,
-                        "metadata_filter": metadata_filter,
-                        "debug": debug,
+            output = await asyncio.wait_for(
+                self._pipeline.run_async(
+                    data={
+                        "retrieval": {
+                            "request_id": request_id,
+                            "query": query,
+                            "knowledge_base_ids": knowledge_base_ids,
+                            "metadata_filter": metadata_filter,
+                            "debug": debug,
+                            "deadline": budget.deadline,
+                            "stage_cap_seconds": self._model_stage_timeout_seconds,
+                            "cleanup_margin_seconds": self._cleanup_margin_seconds,
+                        },
+                        "answer_prompt": {
+                            "deadline": budget.deadline,
+                            "stage_cap_seconds": self._model_stage_timeout_seconds,
+                            "cleanup_margin_seconds": self._cleanup_margin_seconds,
+                        },
                     },
-                },
-                include_outputs_from={"retrieval", "evidence_gate", "citation_validator"},
+                    include_outputs_from={"retrieval", "evidence_gate", "citation_validator"},
+                ),
+                timeout=timeout,
             )
+        except asyncio.TimeoutError as exc:
+            raise RequestBudgetExceeded("request") from exc
+        except RequestBudgetExceeded:
+            raise
         except ModelClientError:
             raise
         except Exception as exc:

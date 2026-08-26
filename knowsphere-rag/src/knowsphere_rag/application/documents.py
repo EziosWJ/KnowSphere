@@ -51,7 +51,9 @@ class DocumentRepository(Protocol):
 
     async def get_index_job_status(self, job_id: str) -> DocumentStatus | None: ...
 
-    async def create_reindex(self, document: Document) -> DocumentSubmission: ...
+    async def create_reindex(
+        self, document: Document, *, idempotency_key: str | None = None
+    ) -> DocumentSubmission: ...
 
     async def delete_document(self, knowledge_base_id: str, document_id: str) -> Document | None: ...
 
@@ -189,12 +191,17 @@ class DocumentService:
         return stored
 
     async def reindex(
-        self, *, knowledge_base_id: str, document_id: str
+        self, *, knowledge_base_id: str, document_id: str, idempotency_key: str | None = None
     ) -> DocumentSubmission:
         document = await self._repository.get_document(knowledge_base_id, document_id)
         if document is None:
             raise DocumentNotFoundError
-        return await self._repository.create_reindex(document)
+        normalized_key = _normalize_idempotency_key(idempotency_key)
+        if normalized_key is None:
+            return await self._repository.create_reindex(document)
+        return await self._repository.create_reindex(
+            document, idempotency_key=normalized_key
+        )
 
     async def get_status(self, *, knowledge_base_id: str, document_id: str) -> DocumentStatus:
         status = await self._repository.get_document_status(knowledge_base_id, document_id)
@@ -216,22 +223,31 @@ class DocumentService:
         if document is None:
             return
         if self._chunk_store is not None:
-            chunks = await self._chunk_store.filter_documents_async(
-                filters={
-                    "field": "meta.document_id",
-                    "operator": "==",
-                    "value": document_id,
-                }
-            )
-            if chunks:
-                await self._chunk_store.delete_documents_async([chunk.id for chunk in chunks])
-        self._storage.delete(document.storage_path)
+            try:
+                chunks = await self._chunk_store.filter_documents_async(
+                    filters={
+                        "field": "meta.document_id",
+                        "operator": "==",
+                        "value": document_id,
+                    }
+                )
+                if chunks:
+                    await self._chunk_store.delete_documents_async([chunk.id for chunk in chunks])
+            except Exception as exc:
+                raise DocumentCleanupError(str(exc) or "文档执行副本清理失败") from exc
+        try:
+            self._storage.delete(document.storage_path)
+        except Exception as exc:
+            raise DocumentCleanupError(str(exc) or "文档文件清理失败") from exc
         if Path(document.storage_path).exists():
             raise DocumentCleanupError("文档执行副本尚未清理")
         # The repository removes child jobs/versions in the same transaction
         # before the authoritative document row. If this call fails, the
         # locator remains available for another retry.
-        await self._repository.delete_document(knowledge_base_id, document_id)
+        try:
+            await self._repository.delete_document(knowledge_base_id, document_id)
+        except Exception as exc:
+            raise DocumentCleanupError("文档权威记录清理失败") from exc
 
 
 class DocumentNotFoundError(Exception):

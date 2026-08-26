@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import asyncio
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -19,6 +20,7 @@ from knowsphere_rag.domain.ids import new_prefixed_ulid
 from knowsphere_rag.domain.chat import Citation
 from knowsphere_rag.domain.retrieval import RetrievalCandidate, RetrievalResult
 from knowsphere_rag.infrastructure.model_clients import ModelClientError
+from knowsphere_rag.application.deadline import RequestBudget, RequestBudgetExceeded
 
 
 @component
@@ -247,6 +249,7 @@ class RerankComponent:
         enabled: bool = True,
         required: bool = False,
         top_k: int = 5,
+        stage_timeout_seconds: float | None = None,
     ) -> dict[str, Any]:
         raise RuntimeError("RerankComponent 仅支持 AsyncPipeline")
 
@@ -258,20 +261,30 @@ class RerankComponent:
         enabled: bool = True,
         required: bool = False,
         top_k: int = 5,
+        stage_timeout_seconds: float | None = None,
     ) -> dict[str, Any]:
         if not enabled or not documents:
             return {"documents": documents[:top_k], "degraded": False}
         if self._reranker is None:
             if required:
-                raise RuntimeError("强制 Reranker 未配置")
+                raise ModelClientError(
+                    "rerank", "强制 Reranker 未配置", code="RERANKER_NOT_CONFIGURED"
+                )
             return {"documents": documents[:top_k], "degraded": True}
         try:
-            results = await self._reranker.rerank(
-                query, [document.content or "" for document in documents]
+            run = self._reranker.rerank(query, [document.content or "" for document in documents])
+            results = (
+                await asyncio.wait_for(run, timeout=stage_timeout_seconds)
+                if stage_timeout_seconds is not None
+                else await run
             )
-        except Exception:
+        except Exception as exc:
             if required:
-                raise
+                if isinstance(exc, ModelClientError):
+                    raise
+                raise ModelClientError(
+                    "rerank", "Reranker 服务不可用", code="RERANKER_UNAVAILABLE", retryable=True
+                ) from exc
             return {"documents": documents[:top_k], "degraded": True}
         scores = {
             result.index: result.score
@@ -307,6 +320,9 @@ class RetrievalComponent:
         metadata_filter: dict[str, Any],
         debug: bool,
         event_sink: Any | None = None,
+        deadline: float | None = None,
+        stage_cap_seconds: float | None = None,
+        cleanup_margin_seconds: float = 0,
     ) -> dict[str, Any]:
         raise RuntimeError("RetrievalComponent 仅支持 AsyncPipeline")
 
@@ -319,6 +335,9 @@ class RetrievalComponent:
         metadata_filter: dict[str, Any],
         debug: bool,
         event_sink: Any | None = None,
+        deadline: float | None = None,
+        stage_cap_seconds: float | None = None,
+        cleanup_margin_seconds: float = 0,
     ) -> dict[str, Any]:
         result = await self._retrieval.retrieve(
             request_id=request_id,
@@ -326,6 +345,9 @@ class RetrievalComponent:
             knowledge_base_ids=knowledge_base_ids,
             metadata_filter=metadata_filter,
             debug=debug,
+            deadline=deadline,
+            stage_cap_seconds=stage_cap_seconds,
+            cleanup_margin_seconds=cleanup_margin_seconds,
         )
         await _emit(event_sink, "retrieval", result)
         await _emit(event_sink, "rerank", result)
@@ -468,6 +490,7 @@ class ConditionalChatGenerator:
         messages: list[ChatMessage] | str,
         sufficient: bool,
         streaming_callback: Any | None = None,
+        stage_timeout_seconds: float | None = None,
     ) -> dict[str, list[ChatMessage]]:
         if not sufficient:
             return {"replies": [ChatMessage.from_assistant("")]}
@@ -479,13 +502,24 @@ class ConditionalChatGenerator:
         messages: list[ChatMessage] | str,
         sufficient: bool,
         streaming_callback: Any | None = None,
+        stage_timeout_seconds: float | None = None,
     ) -> dict[str, list[ChatMessage]]:
         if not sufficient:
             return {"replies": [ChatMessage.from_assistant("")]}
         run_async = getattr(self._generator, "run_async", None)
-        if run_async is not None:
-            return await run_async(messages=messages, streaming_callback=streaming_callback)
-        return self._generator.run(messages=messages, streaming_callback=streaming_callback)
+        try:
+            if run_async is not None:
+                run = run_async(messages=messages, streaming_callback=streaming_callback)
+                return (
+                    await asyncio.wait_for(run, timeout=stage_timeout_seconds)
+                    if stage_timeout_seconds is not None
+                    else await run
+                )
+            return self._generator.run(messages=messages, streaming_callback=streaming_callback)
+        except asyncio.TimeoutError as exc:
+            raise ModelClientError(
+                "chat", "Chat 请求超时", code="RAG_STAGE_TIMEOUT", retryable=True
+            ) from exc
 
 
 @component
@@ -504,16 +538,46 @@ class AnswerPromptComponent:
             required_variables=["context", "query"],
         )
 
-    @component.output_types(prompt=list[ChatMessage], sufficient=bool)
-    def run(self, context: str, query: str, sufficient: bool) -> dict[str, Any]:
+    @component.output_types(prompt=list[ChatMessage], sufficient=bool, stage_timeout_seconds=float)
+    def run(
+        self,
+        context: str,
+        query: str,
+        sufficient: bool,
+        deadline: float | None = None,
+        stage_cap_seconds: float | None = None,
+        cleanup_margin_seconds: float = 0,
+    ) -> dict[str, Any]:
+        stage_timeout = None
+        if deadline is not None and stage_cap_seconds is not None:
+            stage_timeout = RequestBudget(
+                deadline=deadline,
+                cleanup_margin_seconds=cleanup_margin_seconds,
+            ).stage_timeout("chat", stage_cap_seconds)
         return {
             "prompt": self._builder.run(context=context, query=query)["prompt"],
             "sufficient": sufficient,
+            "stage_timeout_seconds": stage_timeout,
         }
 
-    @component.output_types(prompt=list[ChatMessage], sufficient=bool)
-    async def run_async(self, context: str, query: str, sufficient: bool) -> dict[str, Any]:
-        return self.run(context=context, query=query, sufficient=sufficient)
+    @component.output_types(prompt=list[ChatMessage], sufficient=bool, stage_timeout_seconds=float)
+    async def run_async(
+        self,
+        context: str,
+        query: str,
+        sufficient: bool,
+        deadline: float | None = None,
+        stage_cap_seconds: float | None = None,
+        cleanup_margin_seconds: float = 0,
+    ) -> dict[str, Any]:
+        return self.run(
+            context=context,
+            query=query,
+            sufficient=sufficient,
+            deadline=deadline,
+            stage_cap_seconds=stage_cap_seconds,
+            cleanup_margin_seconds=cleanup_margin_seconds,
+        )
 
 
 def _build_context(

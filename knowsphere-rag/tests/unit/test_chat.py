@@ -201,6 +201,7 @@ async def test_chat_api_rejects_missing_internal_key_with_request_id_error_contr
             "message": "无效的 API Key",
             "stage": "authentication",
             "details": {},
+            "retryable": False,
         },
     }
 
@@ -225,6 +226,7 @@ async def test_chat_api_preserves_incompatible_index_error_contract() -> None:
         "message": "联合检索要求相同的 RAG Profile、Embedding 模型别名和维度",
         "stage": "retrieval",
         "details": {"knowledge_base_ids": ["kb_a", "kb_b"]},
+        "retryable": False,
     }
 
 
@@ -246,4 +248,5 @@ async def test_chat_api_reports_every_unavailable_knowledge_base() -> None:
         "message": "知识库不存在、未启用或没有可检索的活动文档",
         "stage": "retrieval",
         "details": {"knowledge_base_ids": ["kb_empty"]},
+        "retryable": False,
     }

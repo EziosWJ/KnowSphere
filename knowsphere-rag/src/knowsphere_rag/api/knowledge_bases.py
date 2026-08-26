@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from knowsphere_rag.api.auth import require_internal_api_key
-from knowsphere_rag.api.errors import ApiError
+from knowsphere_rag.api.errors import ApiError, ApiErrorEnvelope
 from knowsphere_rag.application.knowledge_bases import (
 	KnowledgeBaseConflictError,
 	KnowledgeBaseNotEmptyError,
@@ -29,6 +29,36 @@ router = APIRouter(
     tags=["knowledge-bases"],
     dependencies=[Depends(require_internal_api_key)],
 )
+
+_REQUEST_ID_RESPONSE_HEADER = {
+    "X-Request-ID": {
+        "description": "跨服务请求 ID",
+        "schema": {"type": "string"},
+    }
+}
+
+_ERROR_RESPONSES = {
+    401: {
+        "model": ApiErrorEnvelope,
+        "description": "内部鉴权失败",
+        "headers": _REQUEST_ID_RESPONSE_HEADER,
+    },
+    404: {
+        "model": ApiErrorEnvelope,
+        "description": "资源不存在",
+        "headers": _REQUEST_ID_RESPONSE_HEADER,
+    },
+    409: {
+        "model": ApiErrorEnvelope,
+        "description": "资源冲突",
+        "headers": _REQUEST_ID_RESPONSE_HEADER,
+    },
+    422: {
+        "model": ApiErrorEnvelope,
+        "description": "请求或 Profile 无效",
+        "headers": _REQUEST_ID_RESPONSE_HEADER,
+    },
+}
 
 
 class RagProfileReferenceRequest(BaseModel):
@@ -61,14 +91,13 @@ class CreateKnowledgeBaseRequest(BaseModel):
 class UpdateKnowledgeBaseRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    name: str = Field(min_length=1, max_length=200)
+    name: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=4_000)
-    default_rag_profile: RagProfileReferenceRequest = Field(default_factory=RagProfileReferenceRequest)
 
     @field_validator("name")
     @classmethod
-    def name_must_not_be_whitespace(cls, value: str) -> str:
-        if not value.strip():
+    def name_must_not_be_whitespace(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
             raise ValueError("知识库名称不能为空")
         return value
 
@@ -119,7 +148,16 @@ async def _service(request: Request) -> KnowledgeBaseService:
     return request.app.state.knowledge_base_service
 
 
-@router.post("", response_model=KnowledgeBaseResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=KnowledgeBaseResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        200: {"headers": _REQUEST_ID_RESPONSE_HEADER, "description": "幂等注册已存在"},
+        201: {"headers": _REQUEST_ID_RESPONSE_HEADER},
+        **_ERROR_RESPONSES,
+    },
+)
 async def create_knowledge_base(
     body: CreateKnowledgeBaseRequest,
     response: Response,
@@ -162,7 +200,11 @@ async def create_knowledge_base(
     return KnowledgeBaseResponse.from_domain(knowledge_base)
 
 
-@router.get("", response_model=KnowledgeBaseListResponse)
+@router.get(
+    "",
+    response_model=KnowledgeBaseListResponse,
+    responses={200: {"headers": _REQUEST_ID_RESPONSE_HEADER}, **_ERROR_RESPONSES},
+)
 async def list_knowledge_bases(
     limit: int = 20,
     offset: int = 0,
@@ -180,7 +222,11 @@ async def list_knowledge_bases(
     )
 
 
-@router.get("/{knowledge_base_id}", response_model=KnowledgeBaseResponse)
+@router.get(
+    "/{knowledge_base_id}",
+    response_model=KnowledgeBaseResponse,
+    responses={200: {"headers": _REQUEST_ID_RESPONSE_HEADER}, **_ERROR_RESPONSES},
+)
 async def get_knowledge_base(
     knowledge_base_id: str,
     service: KnowledgeBaseService = Depends(_service),
@@ -197,7 +243,11 @@ async def get_knowledge_base(
     return KnowledgeBaseResponse.from_domain(knowledge_base)
 
 
-@router.put("/{knowledge_base_id}", response_model=KnowledgeBaseResponse)
+@router.put(
+    "/{knowledge_base_id}",
+    response_model=KnowledgeBaseResponse,
+    responses={200: {"headers": _REQUEST_ID_RESPONSE_HEADER}, **_ERROR_RESPONSES},
+)
 async def update_knowledge_base(
     knowledge_base_id: str,
     body: UpdateKnowledgeBaseRequest,
@@ -209,21 +259,9 @@ async def update_knowledge_base(
             knowledge_base_id=knowledge_base_id,
             name=body.name,
             description=body.description,
-            default_rag_profile=RagProfileReference(
-                profile_id=body.default_rag_profile.profile_id,
-                version=body.default_rag_profile.version,
-            ),
+            name_set="name" in body.model_fields_set,
+            description_set="description" in body.model_fields_set,
         )
-    except ProfileNotFoundError as exc:
-        raise ApiError(
-            status_code=422,
-            code="RAG_PROFILE_NOT_FOUND",
-            message="指定的 RAG Profile 不存在或未启用",
-            details={
-                "profile_id": body.default_rag_profile.profile_id,
-                "version": body.default_rag_profile.version,
-            },
-        ) from exc
     except KnowledgeBaseNotFoundError as exc:
         raise ApiError(
             status_code=404,
@@ -245,7 +283,11 @@ async def update_knowledge_base(
     return KnowledgeBaseResponse.from_domain(knowledge_base)
 
 
-@router.delete("/{knowledge_base_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{knowledge_base_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={204: {"headers": _REQUEST_ID_RESPONSE_HEADER}, **_ERROR_RESPONSES},
+)
 async def delete_knowledge_base(
     knowledge_base_id: str,
     service: KnowledgeBaseService = Depends(_service),

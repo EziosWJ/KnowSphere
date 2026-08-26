@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from typing import Any, Annotated
+from typing import Any, Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Header, Request, Response, UploadFile, status
 from pydantic import BaseModel
@@ -15,6 +15,7 @@ from knowsphere_rag.application.documents import (
     DocumentService,
     DocumentNotFoundError,
     DocumentConflictError,
+    DocumentCleanupError,
     DocumentTooLargeError,
     IndexJobNotFoundError,
     KnowledgeBaseNotFoundError,
@@ -38,14 +39,27 @@ _REQUEST_ID_RESPONSE_HEADER = {
 
 _STATUS_RESPONSES = {
     200: {"headers": _REQUEST_ID_RESPONSE_HEADER},
-    401: {"model": ApiErrorEnvelope, "description": "内部鉴权失败"},
-    404: {"model": ApiErrorEnvelope, "description": "资源不存在"},
+    401: {"model": ApiErrorEnvelope, "description": "内部鉴权失败", "headers": _REQUEST_ID_RESPONSE_HEADER},
+    404: {"model": ApiErrorEnvelope, "description": "资源不存在", "headers": _REQUEST_ID_RESPONSE_HEADER},
+    422: {"model": ApiErrorEnvelope, "description": "参数无效", "headers": _REQUEST_ID_RESPONSE_HEADER},
+    500: {"model": ApiErrorEnvelope, "description": "状态未知或服务内部错误", "headers": _REQUEST_ID_RESPONSE_HEADER},
 }
+
+_COMMAND_RESPONSES = {
+    401: {"model": ApiErrorEnvelope, "description": "内部鉴权失败", "headers": _REQUEST_ID_RESPONSE_HEADER},
+    404: {"model": ApiErrorEnvelope, "description": "资源不存在", "headers": _REQUEST_ID_RESPONSE_HEADER},
+    409: {"model": ApiErrorEnvelope, "description": "命令冲突", "headers": _REQUEST_ID_RESPONSE_HEADER},
+    413: {"model": ApiErrorEnvelope, "description": "文档过大", "headers": _REQUEST_ID_RESPONSE_HEADER},
+    422: {"model": ApiErrorEnvelope, "description": "参数或状态无效", "headers": _REQUEST_ID_RESPONSE_HEADER},
+    500: {"model": ApiErrorEnvelope, "description": "服务内部错误", "headers": _REQUEST_ID_RESPONSE_HEADER},
+}
+
+ExecutionStatus = Literal["queued", "running", "succeeded", "failed"]
 
 
 class IndexVersionResponse(BaseModel):
     version: int
-    status: str
+    status: ExecutionStatus
     chunk_count: int | None
     created_at: datetime | None = None
 
@@ -60,7 +74,7 @@ class IndexJobResponse(BaseModel):
     job_id: str
     document_id: str
     knowledge_base_id: str
-    status: str
+    status: ExecutionStatus
     attempts: int
     queued_at: datetime | None
     started_at: datetime | None
@@ -79,7 +93,7 @@ class DocumentResponse(BaseModel):
     filename: str
     media_type: str
     content_hash: str
-    status: str
+    status: ExecutionStatus
     active_index_version: int | None
     active_chunk_count: int | None
     metadata: dict[str, Any]
@@ -141,14 +155,22 @@ class DocumentResponse(BaseModel):
 
 
 def _public_status(value: str) -> str:
-    return {
+    normalized = {
         "queued": "queued",
         "indexing": "running",
         "running": "running",
         "indexed": "succeeded",
         "succeeded": "succeeded",
         "failed": "failed",
-    }.get(value, value)
+    }.get(value)
+    if normalized is None:
+        raise ApiError(
+            status_code=500,
+            code="DOCUMENT_EXECUTION_STATE_UNKNOWN",
+            message="文档执行状态未知",
+            stage="execution_state",
+        )
+    return normalized
 
 
 def _job_response(job: IndexJob, knowledge_base_id: str) -> IndexJobResponse:
@@ -213,7 +235,16 @@ async def get_document_status(
     return DocumentResponse.from_status(status_projection)
 
 
-@router.post("", response_model=DocumentResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=DocumentResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        **_COMMAND_RESPONSES,
+        200: {"model": DocumentResponse, "description": "幂等复用", "headers": _REQUEST_ID_RESPONSE_HEADER},
+        201: {"headers": _REQUEST_ID_RESPONSE_HEADER},
+    },
+)
 async def upload_document(
     knowledge_base_id: str,
     response: Response,
@@ -221,8 +252,10 @@ async def upload_document(
     document_id: Annotated[str | None, Form()] = None,
     metadata: Annotated[str | None, Form()] = None,
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    request_id: Annotated[str | None, Header(alias="X-Request-ID")] = None,
     service: DocumentService = Depends(_service),
 ) -> DocumentResponse:
+    _ = request_id
     if not file.filename:
         raise ApiError(status_code=422, code="VALIDATION_ERROR", message="缺少文件名")
     try:
@@ -267,16 +300,39 @@ def _parse_metadata(value: str | None) -> dict[str, Any]:
     return metadata
 
 
-@router.post("/{document_id}/reindex", response_model=DocumentResponse, status_code=status.HTTP_202_ACCEPTED)
+def _normalize_idempotency_key(value: str | None) -> str | None:
+    if value is None:
+        return None
+    normalized = value.strip()
+    if not normalized or len(normalized) > 128:
+        raise ValueError("Idempotency-Key 必须为 1 到 128 个字符")
+    return normalized
+
+
+@router.post(
+    "/{document_id}/reindex",
+    response_model=DocumentResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        **_COMMAND_RESPONSES,
+        200: {"model": DocumentResponse, "description": "幂等复用", "headers": _REQUEST_ID_RESPONSE_HEADER},
+        202: {"headers": _REQUEST_ID_RESPONSE_HEADER},
+    },
+)
 async def reindex_document(
     knowledge_base_id: str,
     document_id: str,
+    response: Response,
+    request_id: Annotated[str | None, Header(alias="X-Request-ID")] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
     service: DocumentService = Depends(_service),
 ) -> DocumentResponse:
+    _ = request_id
     try:
         submission = await service.reindex(
             knowledge_base_id=knowledge_base_id,
             document_id=document_id,
+            idempotency_key=idempotency_key,
         )
     except DocumentNotFoundError as exc:
         raise ApiError(
@@ -285,16 +341,30 @@ async def reindex_document(
             message="文档不存在",
             details={"document_id": document_id},
         ) from exc
+    except DocumentConflictError as exc:
+        raise ApiError(status_code=409, code="DOCUMENT_COMMAND_NOT_ALLOWED", message=str(exc)) from exc
+    except ValueError as exc:
+        raise ApiError(status_code=422, code="VALIDATION_ERROR", message=str(exc)) from exc
+    if not submission.created:
+        response.status_code = status.HTTP_200_OK
     return DocumentResponse.from_submission(submission)
 
 
-@router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{document_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={**_COMMAND_RESPONSES, 204: {"headers": _REQUEST_ID_RESPONSE_HEADER}},
+)
 async def delete_document(
     knowledge_base_id: str,
     document_id: str,
+    request_id: Annotated[str | None, Header(alias="X-Request-ID")] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
     service: DocumentService = Depends(_service),
 ) -> Response:
+    _ = request_id
     try:
+        _normalize_idempotency_key(idempotency_key)
         await service.delete(knowledge_base_id=knowledge_base_id, document_id=document_id)
     except DocumentNotFoundError as exc:
         raise ApiError(
@@ -303,6 +373,16 @@ async def delete_document(
             message="文档不存在",
             details={"document_id": document_id},
         ) from exc
+    except DocumentCleanupError as exc:
+        raise ApiError(
+            status_code=502,
+            code="DOCUMENT_CLEANUP_PENDING",
+            message=str(exc),
+            stage="delete",
+            retryable=True,
+        ) from exc
+    except ValueError as exc:
+        raise ApiError(status_code=422, code="VALIDATION_ERROR", message=str(exc)) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

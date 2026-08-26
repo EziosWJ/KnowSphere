@@ -15,9 +15,18 @@ from knowsphere_rag.bootstrap.config import ModelEndpointSettings, ModelSettings
 class ModelClientError(RuntimeError):
     """不包含上游请求正文或密钥的模型调用错误。"""
 
-    def __init__(self, stage: str, message: str) -> None:
+    def __init__(
+        self,
+        stage: str,
+        message: str,
+        *,
+        code: str = "MODEL_UNAVAILABLE",
+        retryable: bool = False,
+    ) -> None:
         super().__init__(message)
         self.stage = stage
+        self.code = code
+        self.retryable = retryable
 
 
 @dataclass(frozen=True)
@@ -70,12 +79,20 @@ class _BaseModelClient:
                 if response.status_code < 400:
                     return response
                 if not _retryable_status(response.status_code):
-                    raise ModelClientError(self._stage, f"模型服务返回 HTTP {response.status_code}")
+                    raise ModelClientError(
+                        self._stage,
+                        f"模型服务返回 HTTP {response.status_code}",
+                        retryable=False,
+                    )
             except (httpx.TimeoutException, httpx.NetworkError) as exc:
                 if attempt == self._settings.max_retries:
-                    raise ModelClientError(self._stage, "模型服务请求超时或网络不可用") from exc
+                    raise ModelClientError(
+                        self._stage,
+                        "模型服务请求超时或网络不可用",
+                        retryable=True,
+                    ) from exc
             if attempt == self._settings.max_retries:
-                raise ModelClientError(self._stage, "模型服务暂时不可用")
+                raise ModelClientError(self._stage, "模型服务暂时不可用", retryable=True)
             await asyncio.sleep(self._retry_delay_seconds * (attempt + 1))
         raise AssertionError("unreachable")
 

@@ -13,7 +13,7 @@ from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ServiceSettings(BaseModel):
@@ -70,6 +70,13 @@ class ModelSettings(BaseModel):
     chat: ModelEndpointSettings = Field(default_factory=ModelEndpointSettings)
 
 
+class RequestSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    budget_seconds: float = Field(default=60, gt=0)
+    cleanup_margin_seconds: float = Field(default=1, ge=0)
+
+
 class IndexingSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -89,8 +96,15 @@ class Settings(BaseModel):
     service: ServiceSettings = Field(default_factory=ServiceSettings)
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     security: SecuritySettings = Field(default_factory=SecuritySettings)
+    request: RequestSettings = Field(default_factory=RequestSettings)
     models: ModelSettings = Field(default_factory=ModelSettings)
     indexing: IndexingSettings = Field(default_factory=IndexingSettings)
+
+    @model_validator(mode="after")
+    def validate_request_budget(self) -> "Settings":
+        if self.request.cleanup_margin_seconds >= self.request.budget_seconds:
+            raise ValueError("request.cleanup_margin_seconds must be less than request.budget_seconds")
+        return self
 
 
 def load_settings(
