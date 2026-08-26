@@ -102,10 +102,13 @@ class _FaultProxyHandler(BaseHTTPRequestHandler):
             self._write_json(
                 503,
                 {
+                    "request_id": self.headers.get("X-Request-ID", "req_unknown"),
                     "error": {
                         "code": "RAG_PROXY_UNAVAILABLE",
                         "message": str(exc),
                         "stage": "dependency",
+                        "retryable": True,
+                        "details": {},
                     }
                 },
             )
@@ -143,6 +146,9 @@ class _FaultProxyHandler(BaseHTTPRequestHandler):
         body = json.dumps(payload, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        request_id = self.headers.get("X-Request-ID")
+        if request_id:
+            self.send_header("X-Request-ID", request_id)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

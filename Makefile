@@ -7,7 +7,7 @@ TEST_COMPOSE := docker compose --project-name knowsphere-test --env-file $(ENV_F
 
 .DEFAULT_GOAL := help
 
-.PHONY: help init-env sync-env sync-test-env dev-deps dev-down migrate stack logs api rag web rag-worker rag-real-models rag-real-models-reset test-db test-db-down test-db-reset rag-integration e2e e2e-reset verify
+.PHONY: help init-env sync-env sync-test-env dev-deps dev-down migrate stack logs api rag web rag-worker rag-real-models rag-real-models-reset test-db test-db-down test-db-reset rag-integration contracts e2e e2e-reset verify
 
 help: ## 显示本地开发命令
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "%-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -35,6 +35,7 @@ migrate: dev-deps ## 显式执行 Go 与 RAG migration
 	@$(DEV_COMPOSE) run --build --rm rag-migrate
 
 stack: dev-deps ## 后台启动已迁移的 Go/RAG 验收栈并等待健康
+	@python3 $(DEPLOY_DIR)/scripts/validate-request-budget.py "$(ENV_FILE)"
 	@$(DEV_COMPOSE) up -d --build --wait api rag-api
 
 logs: ## 查看服务日志；可选 SERVICE=api 或 rag-api
@@ -79,6 +80,12 @@ test-db-reset: ## 显式删除并重建隔离测试库；绝不影响开发库
 rag-integration: test-db sync-test-env ## 显式迁移并运行隔离 RAG pgvector 集成测试
 	@set -a; . "$(DEPLOY_DIR)/.runtime/test.env"; set +a; cd knowsphere-rag && HAYSTACK_TELEMETRY_ENABLED=false UV_CACHE_DIR="$${UV_CACHE_DIR:-/tmp/uv-cache}" uv run alembic upgrade head && HAYSTACK_TELEMETRY_ENABLED=false UV_CACHE_DIR="$${UV_CACHE_DIR:-/tmp/uv-cache}" uv run pytest tests/integration
 
+contracts: ## 校验 RAG OpenAPI、Go 产品 Swagger 与前端能力边界是否漂移
+	@PYTHONDONTWRITEBYTECODE=1 python3 deploy/scripts/test_validate_request_budget.py
+	@cd knowsphere-rag && HAYSTACK_TELEMETRY_ENABLED=false UV_CACHE_DIR="$${UV_CACHE_DIR:-/tmp/uv-cache}" uv run pytest tests/unit/test_openapi_contract.py tests/unit/test_capabilities_api.py tests/unit/test_knowledge_bases_api.py tests/unit/test_document_status_api.py tests/unit/test_chat.py tests/unit/test_config.py
+	@cd base-go-api && GOCACHE="$${GOCACHE:-/tmp/knowsphere-go-cache}" go test ./internal/app ./internal/ragclient ./internal/capability ./internal/knowledgebase ./internal/knowledgedocument
+	@cd react-admin && npm run contracts:check
+
 e2e: ## 运行真实 HTTP + Mock 模型的隔离跨服务验收
 	@$(DEPLOY_DIR)/e2e/run.sh
 
@@ -91,7 +98,9 @@ verify: ## 验证 Compose、Go、RAG、契约与跨服务 Mock E2E（不要求�
 	@$(DEV_COMPOSE) config --quiet
 	@$(TEST_COMPOSE) config --quiet
 	@docker compose --project-name knowsphere-e2e --env-file $(ENV_FILE) --env-file deploy/env/e2e.env -f $(DEPLOY_DIR)/compose.e2e.yaml config --quiet
-	@cd base-go-api && go test ./... && go test -tags=integration ./integration
+	@$(MAKE) contracts
+	@cd base-go-api && go test ./... && go test -tags=integration ./integration && go vet ./...
 	@cd knowsphere-rag && HAYSTACK_TELEMETRY_ENABLED=false UV_CACHE_DIR="$${UV_CACHE_DIR:-/tmp/uv-cache}" uv run pytest tests/unit
+	@cd react-admin && npm test && npm run lint && npm run build
 	@$(MAKE) rag-integration
 	@$(MAKE) e2e

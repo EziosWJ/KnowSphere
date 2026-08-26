@@ -27,6 +27,7 @@ PROXY_URL = os.getenv("E2E_PROXY_URL", "http://127.0.0.1:19091").rstrip("/")
 RAG_API_KEY = os.environ.get("RAG_INTERNAL_API_KEY", "")
 PROFILE_ID = "profile_01J5P1D5RAGDEFAULT0000000"
 PROFILE_VERSION = 1
+INCOMPATIBLE_KB_ID = "kb_t9_incompatible_profile"
 COMPOSE_PROJECT = os.getenv("E2E_COMPOSE_PROJECT", "knowsphere-e2e")
 COMPOSE_FILE = os.getenv("E2E_COMPOSE_FILE", "deploy/compose.e2e.yaml")
 COMPOSE_ENV_FILES = [
@@ -164,7 +165,7 @@ def rag_headers(request_id: str | None = None) -> dict[str, str]:
     return result
 
 
-def create_kb(token: str, *, name: str, profile_id: str = PROFILE_ID) -> dict[str, Any]:
+def create_kb(token: str, *, name: str) -> dict[str, Any]:
     status, payload, _ = http_json(
         API_URL,
         "/api/v1/knowledge-bases",
@@ -172,8 +173,6 @@ def create_kb(token: str, *, name: str, profile_id: str = PROFILE_ID) -> dict[st
         payload={
             "name": name,
             "description": "T9 real HTTP Mock acceptance",
-            "ragProfileId": profile_id,
-            "ragProfileVersion": PROFILE_VERSION,
         },
         headers={"Authorization": token, "X-Request-ID": f"t9-create-{uuid.uuid4().hex}"},
     )
@@ -218,6 +217,19 @@ def document_state(token: str, kb_id: str, doc_id: str) -> dict[str, Any]:
     return payload["data"]
 
 
+def refresh_document_state(token: str, kb_id: str, doc_id: str) -> dict[str, Any]:
+    status, payload, _ = http_json(
+        API_URL,
+        f"/api/v1/knowledge-bases/{quote(kb_id, safe='')}/documents/{quote(doc_id, safe='')}/sync/refresh",
+        method="POST",
+        headers={"Authorization": token, "X-Request-ID": f"t9-refresh-{uuid.uuid4().hex}"},
+    )
+    expect(status == 200, f"refresh document failed: {status} {payload}")
+    value = payload.get("data")
+    expect(isinstance(value, dict), f"refresh document data missing: {payload}")
+    return value
+
+
 def assert_audit(token: str, *operation_types: str) -> None:
     status, payload, _ = http_json(
         API_URL,
@@ -244,7 +256,10 @@ def poll_index(
     execution_states: set[str] = set(initial_execution_states or set())
 
     def check() -> bool:
-        state = document_state(token, kb_id, doc_id)
+        # Explicitly refresh the product projection every poll. This keeps the
+        # observed queued -> running -> succeeded path owned by the E2E command
+        # rather than by the background reconciler's scheduling interval.
+        state = refresh_document_state(token, kb_id, doc_id)
         product_states.add(str(state.get("indexStatus")))
         status, payload, _ = http_json(
             RAG_URL,
@@ -298,14 +313,47 @@ def main() -> None:
     kb_id = str(kb["knowledgeBaseId"])
     status, rag_kb, _ = http_json(RAG_URL, f"/v1/knowledge-bases/{quote(kb_id, safe='')}", headers=rag_headers())
     expect(status == 200 and rag_kb.get("knowledge_base_id") == kb_id, f"kb identity diverged: {rag_kb}")
+    expect(kb.get("ragProfileId") == PROFILE_ID, f"create did not use the service default profile: {kb}")
+    expect(kb.get("ragProfileVersion") == PROFILE_VERSION, f"create profile version diverged: {kb}")
+
+    # Ordinary metadata editing may clear description, but it must preserve the
+    # service-owned RAG profile and must not smuggle a profile switch through PUT.
+    original_profile = (kb.get("ragProfileId"), kb.get("ragProfileVersion"))
+    update_status, updated, _ = http_json(
+        API_URL,
+        f"/api/v1/knowledge-bases/{quote(kb_id, safe='')}",
+        method="PUT",
+        payload={"name": kb["name"], "description": None},
+        headers={"Authorization": token, "X-Request-ID": f"t9-update-{uuid.uuid4().hex}"},
+    )
+    updated_data = updated.get("data") or {}
+    expect(update_status == 200, f"ordinary KB update failed: {update_status} {updated}")
+    expect(updated_data.get("description") is None, f"ordinary update did not clear description: {updated}")
+    expect(
+        (updated_data.get("ragProfileId"), updated_data.get("ragProfileVersion")) == original_profile,
+        f"ordinary update changed RAG profile: {updated}",
+    )
+    status, rag_kb, _ = http_json(RAG_URL, f"/v1/knowledge-bases/{quote(kb_id, safe='')}", headers=rag_headers())
+    expect(
+        status == 200
+        and rag_kb.get("description") is None
+        and rag_kb.get("default_rag_profile") == {"profile_id": PROFILE_ID, "version": PROFILE_VERSION},
+        f"RAG ordinary update projection drifted: {rag_kb}",
+    )
 
     # RAG outage before acceptance leaves a Go-owned pending document; retry uses
     # the same product ID and idempotency key after the service recovers.
     compose("stop", "rag-api")
     outage_key = f"t9-outage-{uuid.uuid4().hex}"
-    failed_status, failed_upload = upload(token, kb_id, outage_key)
+    outage_request_id = f"t9-outage-upload-{uuid.uuid4().hex}"
+    failed_status, failed_upload = upload(token, kb_id, outage_key, request_id=outage_request_id)
     expect(failed_status == 502, f"RAG outage did not preserve dependency error: {failed_status} {failed_upload}")
-    pending = failed_upload.get("data") or {}
+    error_detail = failed_upload.get("data") or {}
+    expect(error_detail.get("code") == "RAG_PROXY_UNAVAILABLE", f"proxy error code drifted: {failed_upload}")
+    expect(error_detail.get("stage") == "dependency", f"proxy error stage drifted: {failed_upload}")
+    expect(error_detail.get("retryable") is True, f"proxy outage must be retryable: {failed_upload}")
+    expect(error_detail.get("requestId") == outage_request_id, f"proxy request ID was not preserved: {failed_upload}")
+    pending = error_detail.get("document") or {}
     doc_id = str(pending.get("documentId", ""))
     expect(doc_id.startswith("doc_") and pending.get("indexStatus") == "pending", f"pending projection missing: {pending}")
     # Keep the durable job queued while the RAG API recovers; this makes the
@@ -385,17 +433,21 @@ def main() -> None:
     expect(result.get("citations") and result["citations"][0].get("documentId") == doc_id, f"citation not trusted: {trial}")
     expect(trial_headers.get("X-Request-Id") == request_id, f"response request ID missing: {trial_headers}")
 
-    incompatible = create_kb(token, name=f"T9 不兼容 {uuid.uuid4().hex[:10]}", profile_id="profile_t9_incompatible")
-    incompatible_id = str(incompatible["knowledgeBaseId"])
+    # The Compose seed owns this second product/RAG projection. It intentionally
+    # uses a different profile so the trial boundary proves the all-or-nothing
+    # joint-search rejection without weakening the ordinary create contract.
     status, rejected, _ = http_json(
         API_URL,
         "/api/v1/knowledge-bases/chat",
         method="POST",
-        payload={"query": "联合试问", "knowledgeBaseIds": [kb_id, incompatible_id]},
+        payload={"query": "联合试问", "knowledgeBaseIds": [kb_id, INCOMPATIBLE_KB_ID]},
         headers={"Authorization": token, "X-Request-ID": "t9-incompatible"},
     )
     expect(status == 422, f"incompatible joint trial accepted: {status} {rejected}")
-    expect(rejected.get("data", {}).get("problemIds") or rejected.get("data", {}).get("knowledgeBaseIds"), f"joint rejection lacks problem IDs: {rejected}")
+    expect(
+        rejected.get("data", {}).get("problemIds") == [kb_id, INCOMPATIBLE_KB_ID],
+        f"joint rejection lacks stable problem IDs: {rejected}",
+    )
 
     # Lease recovery: stop the only Worker after it owns a running job, let the
     # durable lease expire, then start the same Worker and observe attempts=2.

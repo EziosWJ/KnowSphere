@@ -10,6 +10,14 @@ if [ ! -f "$source_file" ]; then
   exit 1
 fi
 
+# 原生运行直接消费唯一环境源，启动前必须验证 Go/RAG 请求预算接线。
+# 隔离测试 overlay 只生成测试派生环境，E2E/真实模型入口会在 Compose 启动前
+# 对合并后的环境显式校验，避免在这里重复读取或改写 overlay。
+if [ -z "$overlay_file" ]; then
+  script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+  python3 "$script_dir/validate-request-budget.py" "$source_file"
+fi
+
 read_value() {
   if [ -n "$overlay_file" ] && [ -f "$overlay_file" ]; then
     overlay_value=$(sed -n "s/^$1=//p" "$overlay_file" | tail -n 1)
@@ -57,6 +65,9 @@ trap 'rm -f "$temporary_file"' EXIT HUP INT TERM
   printf 'APP_RAG__API_KEY=%s\n' "$rag_api_key"
   for mapping in \
     RAG_REQUEST_TIMEOUT:APP_RAG__TIMEOUT \
+    RAG_REQUEST_BUDGET:APP_RAG__REQUEST_BUDGET \
+    RAG_RESPONSE_MARGIN:APP_RAG__RESPONSE_MARGIN \
+    RAG_CLEANUP_MARGIN:APP_RAG__CLEANUP_MARGIN \
     RAG_RECONCILIATION_INTERVAL:APP_RAG__RECONCILIATION__INTERVAL \
     RAG_RECONCILIATION_BATCH_SIZE:APP_RAG__RECONCILIATION__BATCH_SIZE \
     RAG_RECONCILIATION_TIMEOUT:APP_RAG__RECONCILIATION__TIMEOUT \
@@ -78,6 +89,10 @@ trap 'rm -f "$temporary_file"' EXIT HUP INT TERM
   printf 'RAG_DATABASE__PASSWORD=%s\n' "$postgres_password"
   query_timeout=$(read_value RAG_DATABASE_QUERY_TIMEOUT_SECONDS)
   [ -n "$query_timeout" ] && printf 'RAG_DATABASE__QUERY_TIMEOUT_SECONDS=%s\n' "$query_timeout"
+  request_budget_seconds=$(read_value RAG_REQUEST_BUDGET_SECONDS)
+  [ -n "$request_budget_seconds" ] && printf 'RAG_REQUEST__BUDGET_SECONDS=%s\n' "$request_budget_seconds"
+  cleanup_margin_seconds=$(read_value RAG_REQUEST_CLEANUP_MARGIN_SECONDS)
+  [ -n "$cleanup_margin_seconds" ] && printf 'RAG_REQUEST__CLEANUP_MARGIN_SECONDS=%s\n' "$cleanup_margin_seconds"
   printf 'RAG_INTERNAL_API_KEY=%s\n' "$rag_api_key"
   [ -n "$run_rag_integration_tests" ] && printf 'RUN_RAG_INTEGRATION_TESTS=%s\n' "$run_rag_integration_tests"
   for mapping in \

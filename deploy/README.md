@@ -37,6 +37,19 @@ make rag-real-models-reset    # 显式清空 T10 真实模型验收数据卷
 make verify                   # Compose、Go/RAG 测试的统一验证
 ```
 
+## 契约发布门禁
+
+`make contracts` 是 Browser→Go→RAG 的机器契约门禁：它先校验提交的 RAG OpenAPI
+与运行时快照，再运行能力、知识库普通编辑、知识文档生命周期、非流式试问的消费者
+契约（含状态枚举、命令、幂等、结构化错误、request ID 和 deadline），并校验 Go
+Swagger 生成快照与前端边界产物。`make e2e` 和 `make verify` 继续提供当前版本的
+真实 HTTP + Mock 模型证据；它们不宣称真实模型或历史版本兼容。
+
+跨服务演进遵循 **add → consume → remove**：先增加兼容字段或枚举值，等消费者完成
+部署并消费后，再删除旧字段或语义。当前尚未开始独立发布，因此不伪造上一版本；当
+Go 与 RAG 开始独立发布、需要滚动升级或跨版本回滚时，发布流程必须启用当前版本与
+上一发布版本的兼容矩阵，并把矩阵结果加入 `make verify` 的发布证据。
+
 `make api`、`make rag` 和 `make web` 均先生成并读取 `deploy/.runtime/native.env`。前端请求固定使用相对路径 `/api`，Vite 会代理到环境文件生成的 Go API 地址。VS Code 的 Go/RAG 启动配置也会在调试前同步同一份环境文件。
 
 `make migrate` 是唯一执行 Go 与 RAG migration 的命令；应在首次初始化或拉取到新的 migration 后、启动服务前显式执行。`make stack` 只依赖健康的 `postgres` 并启动 API，绝不执行 migration。容器内数据库地址固定为 `postgres:5432`。Go API 的 `/ready` 与 RAG API 的 `/ready` 均通过后命令才返回。前端和 RAG Worker 不属于默认验收栈：前端保持原生热更新，Worker 需要真实 Embedding 配置。

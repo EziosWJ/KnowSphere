@@ -11,6 +11,8 @@ if [ ! -f "$env_file" ]; then
   exit 1
 fi
 
+python3 deploy/scripts/validate-request-budget.py "$env_file" "$e2e_overlay"
+
 # Compose 只从本机唯一凭据源读取密码和 API Key；E2E overlay 仅覆盖隔离
 # 数据库、端口、重试和租约参数，不会触碰开发项目或开发数据卷。
 set -a

@@ -17,6 +17,8 @@ if [ ! -f "$env_file" ]; then
   exit 1
 fi
 
+python3 deploy/scripts/validate-request-budget.py "$env_file" "$real_models_overlay"
+
 # 不直接 source .env.local：其中的扁平 RAG_* 变量是 Compose 插值名，不是 Python
 # Settings 的嵌套变量。先复用统一同步器生成只含运行时变量的派生文件。
 deploy/scripts/sync-env.sh "$env_file" "$runtime_env" >/dev/null
